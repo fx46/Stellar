@@ -1,10 +1,13 @@
 #include "Player/AstronautPawn.h"
+#include "Game/WorldSave.h"
+#include "Async/Async.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "Stellar.h"
 #include "Player/SculptBrush.h"
 #include "Game/StellarWorld.h"
 #include "Game/Structures.h"
 #include "Terrain/PlanetTerrainActor.h"
-#include "Terrain/FluidActor.h"
+
 #include "Camera/CameraComponent.h"
 #include "Components/SpotLightComponent.h"
 #include "ProceduralMeshComponent.h"
@@ -13,29 +16,30 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
-#include "Serialization/BufferArchive.h"
-#include "Serialization/MemoryReader.h"
+
 #include "Misc/Compression.h"
+#include "Engine/GameViewportClient.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Widgets/Input/SEditableTextBox.h"
+#include "Widgets/Layout/SBorder.h"
+#include "Widgets/Layout/SBox.h"
+#include "Widgets/SOverlay.h"
+#include "Widgets/SBoxPanel.h"
+#include "Widgets/Text/STextBlock.h"
 
 namespace
 {
 	constexpr double MotionHz = 120.0;
 	constexpr double EyeOffset = 0.7; // capsule centre to eye (feet are Radius below the centre)
-	constexpr uint32 SaveMagic = 0x524C5453; // "STLR"
-	/** Version 2: tagged sections (so systems can be added without breaking older saves), the
-	 * whole body compressed. */
-	constexpr int32 SaveVersion = 2;
 	/** How far a structure can be placed from the astronaut in the walking view. */
 	constexpr double BuildReach = 16.0;
 
-	constexpr uint32 Tag(const char (&S)[5]) { return uint32(S[0]) | uint32(S[1]) << 8 | uint32(S[2]) << 16 | uint32(S[3]) << 24; }
-
-	double Axis(const APlayerController* PC, const FKey& Plus, const FKey& Minus)
+	double Axis(const APlayerController *PC, const FKey &Plus, const FKey &Minus)
 	{
 		return (PC->IsInputKeyDown(Plus) ? 1.0 : 0.0) - (PC->IsInputKeyDown(Minus) ? 1.0 : 0.0);
 	}
 
-	FVector3d Orthonormal(const FVector3d& V, const FVector3d& Up, const FVector3d& Fallback)
+	FVector3d Orthonormal(const FVector3d &V, const FVector3d &Up, const FVector3d &Fallback)
 	{
 		const FVector3d T = V - Up * V.Dot(Up);
 		if (T.SizeSquared() > 1e-10)
@@ -44,12 +48,12 @@ namespace
 		return F.SizeSquared() > 1e-10 ? F.GetSafeNormal() : Up.Cross(FVector3d(0, 1, 0)).GetSafeNormal();
 	}
 
-	FVector3d RotateAbout(const FVector3d& V, const FVector3d& Axis, double Angle)
+	FVector3d RotateAbout(const FVector3d &V, const FVector3d &Axis, double Angle)
 	{
 		const double C = FMath::Cos(Angle), S = FMath::Sin(Angle);
 		return V * C + Axis.Cross(V) * S + Axis * (Axis.Dot(V) * (1 - C));
 	}
-}
+} // namespace
 
 AAstronautPawn::AAstronautPawn()
 {
@@ -67,8 +71,8 @@ AAstronautPawn::AAstronautPawn()
 	Lamp->SetupAttachment(Camera);
 	Lamp->SetRelativeLocation(FVector(10, 0, 15));
 	Lamp->SetIntensityUnits(ELightUnits::Lumens);
-	Lamp->SetIntensity(1800.f);
-	Lamp->SetAttenuationRadius(5000.f);
+	Lamp->SetIntensity(25.f);
+	Lamp->SetAttenuationRadius(3000.f);
 	Lamp->SetInnerConeAngle(14.f);
 	Lamp->SetOuterConeAngle(34.f);
 	Lamp->SetLightColor(FLinearColor(1.f, 0.95f, 0.88f));
@@ -87,7 +91,7 @@ void AAstronautPawn::BeginPlay()
 	Super::BeginPlay();
 	Planet = AStellarWorld::Get(GetWorld());
 	Terrain = Planet != nullptr ? Planet->GetTerrain() : nullptr;
-	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	if (APlayerController *PC = Cast<APlayerController>(GetController()))
 	{
 		PC->SetInputMode(FInputModeGameOnly());
 		PC->bShowMouseCursor = false;
@@ -113,7 +117,7 @@ void AAstronautPawn::PlaceAtSite()
 
 void AAstronautPawn::DropToGround()
 {
-	const FPlanetTerrain& T = Terrain->GetTerrain();
+	const FPlanetTerrain &T = Terrain->GetTerrain();
 	const FVector3d Up = State.Position.GetSafeNormal();
 	const double R = T.Field.GetRadius();
 	// From just above the point, or - when inside rock - from above the highest ground: the
@@ -121,8 +125,15 @@ void AAstronautPawn::DropToGround()
 	const double Top = R + FPlanetField::MaxHeight + 10;
 	const double Above = FMath::Min(Top, State.Position.Length() + 2.0);
 	FVector3d Hit;
-	const FVector3d From = Up * (Terrain->Density(State.Position) < 0 ? Top : Above);
-	if (T.Trace(From, -Up, From.Length() - (R + FPlanetField::MinHeight - 10), Terrain->GetEdits(), Hit))
+	const FVector3d From = Up * (WorldDensity(State.Position) < 0 ? Top : Above);
+	bool bHit = T.Trace(From, -Up, From.Length() - (R + FPlanetField::MinHeight - 10), Terrain->GetEdits(), Hit);
+	FVector3d StructureHit;
+	if (Planet->GetStructures()->GetSet().Trace(From, -Up, bHit ? FVector3d::Dist(From, Hit) : 20000.0, StructureHit))
+	{
+		Hit = StructureHit;
+		bHit = true;
+	}
+	if (bHit)
 		State.Position = Hit + Up * (CharacterMotion::Radius + 0.02);
 	State.Velocity = FVector3d::ZeroVector;
 	State.bGrounded = true;
@@ -138,8 +149,14 @@ double AAstronautPawn::DistanceFromSite() const
 	return Angle * Terrain->GetTerrain().Field.GetRadius();
 }
 
-double AAstronautPawn::BrushPace() const { return SculptBrush::Pace(PaceSetting, Suit.bGodMode); }
-double AAstronautPawn::BrushRadius() const { return SculptBrush::Radius(RadiusSetting, Suit.bGodMode); }
+double AAstronautPawn::BrushPace() const
+{
+	return SculptBrush::Pace(PaceSetting, Suit.bGodMode);
+}
+double AAstronautPawn::BrushRadius() const
+{
+	return SculptBrush::Radius(RadiusSetting, Suit.bGodMode);
+}
 
 FVector3d AAstronautPawn::ViewForward() const
 {
@@ -161,50 +178,57 @@ FVector3d AAstronautPawn::EyePosition() const
 {
 	switch (Mode)
 	{
-	case EViewMode::FreeCam: return FreeCamPosition;
-	case EViewMode::Planning: return PlanningEye();
-	default: return State.Position + CamUp * (EyeOffset - EyeDip);
+	case EViewMode::FreeCam:
+		return FreeCamPosition;
+	case EViewMode::Planning:
+		return PlanningEye();
+	default:
+		return State.Position + CamUp * (EyeOffset - EyeDip);
 	}
 }
 
 void AAstronautPawn::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	PollSaveLoad();
 	if (Terrain == nullptr || !bPlaced)
 		return;
-	APlayerController* PC = Cast<APlayerController>(GetController());
+	APlayerController *PC = Cast<APlayerController>(GetController());
 	if (PC == nullptr)
 		return;
 	const double Dt = FMath::Min(double(DeltaSeconds), 0.1);
 
-	if (!bAutomated)
+	bToolClickConsumed = RenameOverlay.IsValid();
+	if (!bAutomated && !RenameOverlay.IsValid() && !LoadJob.IsValid())
 		HandleInput(PC, float(Dt));
 	switch (Mode)
 	{
 	case EViewMode::FreeCam:
-		UpdateFreeCam(PC, Dt);
+		if (!LoadJob.IsValid())
+			UpdateFreeCam(PC, Dt);
 		break;
 	case EViewMode::Planning:
 		// The astronaut keeps standing (and falling, and being dug under) while you plan.
 		StepMotion(PC, Dt, false);
-		UpdatePlanning(PC, Dt);
+		if (!LoadJob.IsValid())
+			UpdatePlanning(PC, Dt);
 		break;
 	default:
-		StepMotion(PC, Dt, !bAutomated);
+		StepMotion(PC, Dt, !bAutomated && !RenameOverlay.IsValid() && !LoadJob.IsValid());
 		break;
 	}
 	UpdateTool(PC, Dt);
 	UpdateCamera(Dt);
 
 	const double Now = GetWorld()->GetTimeSeconds();
-	Toasts.RemoveAll([Now](const FHudToast& T) { return T.Until < Now; });
+	Toasts.RemoveAll([Now](const FHudToast &T) { return T.Until < Now; });
 }
 
-void AAstronautPawn::SetMode(EViewMode NewMode, APlayerController* PC)
+void AAstronautPawn::SetMode(EViewMode NewMode, APlayerController *PC, bool bFastTravel)
 {
 	if (NewMode == Mode)
 		return;
-	if (Mode != EViewMode::Walk && NewMode == EViewMode::Walk && Mode == EViewMode::FreeCam)
+	if (bFastTravel && Mode != EViewMode::Walk && NewMode == EViewMode::Walk && Mode == EViewMode::FreeCam)
 	{
 		// Leaving the free camera is fast travel: the astronaut drops to the ground below it.
 		State.Position = FreeCamPosition;
@@ -250,7 +274,7 @@ void AAstronautPawn::SetMode(EViewMode NewMode, APlayerController* PC)
 		Planet->GetStructures()->Highlight(0);
 }
 
-void AAstronautPawn::HandleInput(APlayerController* PC, float Dt)
+void AAstronautPawn::HandleInput(APlayerController *PC, float Dt)
 {
 	const bool bCtrl = PC->IsInputKeyDown(EKeys::LeftControl) || PC->IsInputKeyDown(EKeys::RightControl);
 	const bool bShift = PC->IsInputKeyDown(EKeys::LeftShift) || PC->IsInputKeyDown(EKeys::RightShift);
@@ -280,6 +304,7 @@ void AAstronautPawn::HandleInput(APlayerController* PC, float Dt)
 	}
 	if (Mode != EViewMode::Planning && PC->bShowMouseCursor && PC->WasInputKeyJustPressed(EKeys::LeftMouseButton))
 	{
+		bToolClickConsumed = true;
 		PC->bShowMouseCursor = false;
 		PC->SetInputMode(FInputModeGameOnly());
 	}
@@ -296,37 +321,30 @@ void AAstronautPawn::HandleInput(APlayerController* PC, float Dt)
 	{
 		bBuildMode = !bBuildMode;
 		Toast(bBuildMode ? TEXT("Build mode: 1-3 type, R rotate, LMB place, RMB or X remove, T to leave") : TEXT("Build mode off"),
-			FLinearColor(0.85f, 0.75f, 0.4f));
+			  FLinearColor(0.85f, 0.75f, 0.4f));
 	}
 	if (bBuildMode && !bCtrl)
 	{
-		if (PC->WasInputKeyJustPressed(EKeys::One)) BuildType = EStructureType::FoundationPad;
-		if (PC->WasInputKeyJustPressed(EKeys::Two)) BuildType = EStructureType::Depot;
-		if (PC->WasInputKeyJustPressed(EKeys::Three)) BuildType = EStructureType::Beacon;
-		if (PC->WasInputKeyJustPressed(EKeys::R)) BuildYawDeg += bShift ? -15 : 15;
+		if (PC->WasInputKeyJustPressed(EKeys::One))
+			BuildType = EStructureType::FoundationPad;
+		if (PC->WasInputKeyJustPressed(EKeys::Two))
+			BuildType = EStructureType::Depot;
+		if (PC->WasInputKeyJustPressed(EKeys::Three))
+			BuildType = EStructureType::Beacon;
+		if (PC->WasInputKeyJustPressed(EKeys::R))
+			BuildYawDeg += bShift ? -15 : 15;
 	}
 	if (PC->WasInputKeyJustPressed(EKeys::G))
 	{
 		Suit.bGodMode = !Suit.bGodMode;
 		Toast(Suit.bGodMode ? TEXT("God mode: infinite suit energy, uncapped pace, 120 m reach") : TEXT("God mode off"),
-			FLinearColor(1.f, 0.85f, 0.3f));
+			  FLinearColor(1.f, 0.85f, 0.3f));
 	}
 	if (PC->WasInputKeyJustPressed(EKeys::L) && !bCtrl)
 	{
 		SetLampOn(!bLamp);
 	}
-	if (PC->WasInputKeyJustPressed(EKeys::Y) && Mode == EViewMode::Walk)
-	{
-		FVector3d Hit;
-		if (Planet->GetFluids() != nullptr && Terrain->GetTerrain().Trace(EyePosition(), ViewForward(), 40.0, Terrain->GetEdits(), Hit))
-		{
-			const FVector3d At = Hit + Terrain->Normal(Hit) * 0.4;
-			if (Planet->GetFluids()->RegionAt(At) == INDEX_NONE)
-				Toast(TEXT("No water region here (the test site has two)"), FLinearColor(1.f, 0.6f, 0.3f));
-			else
-				Toast(Planet->GetFluids()->ToggleSpringAt(At) ? TEXT("Spring added") : TEXT("Spring removed"), FLinearColor(0.5f, 0.8f, 1.f));
-		}
-	}
+
 	// The light: [ and ] lower and raise it, with Shift they turn it around the horizon.
 	const int32 SunStep = (PC->WasInputKeyJustPressed(EKeys::RightBracket) ? 1 : 0) - (PC->WasInputKeyJustPressed(EKeys::LeftBracket) ? 1 : 0);
 	if (SunStep != 0)
@@ -346,6 +364,14 @@ void AAstronautPawn::HandleInput(APlayerController* PC, float Dt)
 		SetMode(EViewMode::Walk, PC);
 		PlaceAtSite();
 		Toast(TEXT("Back at the start site"));
+	}
+
+	if (!bCtrl && PC->WasInputKeyJustPressed(EKeys::N))
+		RenameBeacon();
+	if (bBuildMode && PC->WasInputKeyJustPressed(EKeys::B))
+	{
+		bSnap = !bSnap;
+		Toast(bSnap ? TEXT("Construction snapping on") : TEXT("Construction snapping off"));
 	}
 	if (bCtrl && PC->WasInputKeyJustPressed(EKeys::S))
 		SaveGame();
@@ -379,13 +405,13 @@ void AAstronautPawn::HandleInput(APlayerController* PC, float Dt)
 	}
 }
 
-void AAstronautPawn::StepMotion(APlayerController* PC, double Dt, bool bInput)
+void AAstronautPawn::StepMotion(APlayerController *PC, double Dt, bool bInput)
 {
-	const FPlanetTerrain& T = Terrain->GetTerrain();
-	const FTerrainEdits* Edits = Terrain->GetEdits();
-	auto Density = [&T, Edits](const FVector3d& P) { return T.Density(P, Edits); };
-	auto GravityUp = [](const FVector3d& P) { return P.GetSafeNormal(); };
-	auto Normal = [&T, Edits](const FVector3d& P) { return T.Normal(P, Edits); };
+	const FPlanetTerrain &T = Terrain->GetTerrain();
+	const FTerrainEdits *Edits = Terrain->GetEdits();
+	auto Density = [this](const FVector3d &P) { return WorldDensity(P); };
+	auto GravityUp = [](const FVector3d &P) { return P.GetSafeNormal(); };
+	auto Normal = [this](const FVector3d &P) { return WorldNormal(P); };
 
 	const bool bShift = bInput && PC->IsInputKeyDown(EKeys::LeftShift);
 	const bool bSpace = bInput && PC->IsInputKeyDown(EKeys::SpaceBar);
@@ -414,10 +440,10 @@ void AAstronautPawn::StepMotion(APlayerController* PC, double Dt, bool bInput)
 		const double R = T.Field.GetRadius();
 		const double Gravity = FMath::Square(R / FMath::Max(R, State.Position.Length()));
 		State = CharacterMotion::Step(State, Density, GravityUp, Normal, Wish, bJump, bJet && !bFlightActive, bShift, Step, Gravity,
-			bFlightActive ? &FlightWish : nullptr);
+									  bFlightActive ? &FlightWish : nullptr);
 		JumpJet.AfterStep(State.bGrounded, Step);
 		Suit.Tick(Step, bFlightActive ? (FlightWish.SizeSquared() > 1e-6 ? ESuitActivity::Jetpack : ESuitActivity::Hovering)
-			: CharacterMotion::ActivityOf(State, bJet, Wish));
+									  : CharacterMotion::ActivityOf(State, bJet, Wish));
 		if (State.bJustLanded)
 			EyeDip = FMath::Min(0.25, State.LandingSpeed * 0.03);
 	}
@@ -426,17 +452,18 @@ void AAstronautPawn::StepMotion(APlayerController* PC, double Dt, bool bInput)
 		Altitude = FMath::Max(0.0, Density(State.Position) - CharacterMotion::Radius);
 }
 
-void AAstronautPawn::UpdateFreeCam(APlayerController* PC, double Dt)
+void AAstronautPawn::UpdateFreeCam(APlayerController *PC, double Dt)
 {
-	const FPlanetTerrain& T = Terrain->GetTerrain();
+	const FPlanetTerrain &T = Terrain->GetTerrain();
 	Altitude = FMath::Max(0.0, T.Density(FreeCamPosition, Terrain->GetEdits()));
 	if (!bAutomated)
 	{
 		const bool bShift = PC->IsInputKeyDown(EKeys::LeftShift);
 		const double Speed = FMath::Clamp(Altitude, 4.0, 300000.0) * (bShift ? 6.0 : 1.0) * FreeCamBoost;
 		LastFreeCamSpeed = Speed;
-		const FVector3d V = ViewForward() * Axis(PC, EKeys::W, EKeys::S) + ViewRight() * Axis(PC, EKeys::D, EKeys::A)
-			+ CamUp * ((PC->IsInputKeyDown(EKeys::SpaceBar) ? 1.0 : 0.0) - (PC->IsInputKeyDown(EKeys::LeftControl) || PC->IsInputKeyDown(EKeys::C) ? 1.0 : 0.0));
+		const FVector3d V = ViewForward() * Axis(PC, EKeys::W, EKeys::S) + ViewRight() * Axis(PC, EKeys::D, EKeys::A) +
+							CamUp * ((PC->IsInputKeyDown(EKeys::SpaceBar) ? 1.0 : 0.0) -
+									 (PC->IsInputKeyDown(EKeys::LeftControl) || PC->IsInputKeyDown(EKeys::C) ? 1.0 : 0.0));
 		if (V.SizeSquared() > 1e-8)
 			FreeCamPosition += V.GetSafeNormal() * Speed * Dt;
 	}
@@ -446,10 +473,10 @@ void AAstronautPawn::UpdateFreeCam(APlayerController* PC, double Dt)
 		FreeCamPosition += FreeCamPosition.GetSafeNormal() * (0.5 - D);
 }
 
-void AAstronautPawn::UpdatePlanning(APlayerController* PC, double Dt)
+void AAstronautPawn::UpdatePlanning(APlayerController *PC, double Dt)
 {
-	const FPlanetTerrain& T = Terrain->GetTerrain();
-	const FTerrainEdits* Edits = Terrain->GetEdits();
+	const FPlanetTerrain &T = Terrain->GetTerrain();
+	const FTerrainEdits *Edits = Terrain->GetEdits();
 	FVector3d Up = PlanFocus.GetSafeNormal();
 	if (!bAutomated)
 	{
@@ -503,7 +530,7 @@ void AAstronautPawn::UpdateCamera(double Dt)
 	SetActorLocationAndRotation(Terrain->PlanetToWorld(EyePosition()), FRotationMatrix::MakeFromXZ(WorldForward, WorldUp).ToQuat());
 }
 
-void AAstronautPawn::PayOut(const FEditResult& R)
+void AAstronautPawn::PayOut(const FEditResult &R)
 {
 	for (int32 M = 0; M < int32(EGeoMaterial::Count); M++)
 	{
@@ -521,10 +548,10 @@ void AAstronautPawn::PayOut(const FEditResult& R)
 	}
 }
 
-void AAstronautPawn::UpdateTool(APlayerController* PC, double Dt)
+void AAstronautPawn::UpdateTool(APlayerController *PC, double Dt)
 {
-	const FPlanetTerrain& T = Terrain->GetTerrain();
-	const FTerrainEdits* Edits = Terrain->GetEdits();
+	const FPlanetTerrain &T = Terrain->GetTerrain();
+	const FTerrainEdits *Edits = Terrain->GetEdits();
 
 	// What the view points at: the crosshair, or in the planning view the mouse cursor.
 	FVector3d From = EyePosition(), Dir = ViewForward();
@@ -541,7 +568,16 @@ void AAstronautPawn::UpdateTool(APlayerController* PC, double Dt)
 	else if (bBuildMode)
 		Range = Suit.bGodMode ? 140 : BuildReach + 10;
 	FVector3d Hit;
-	const bool bHit = Mode != EViewMode::FreeCam && T.Trace(From, Dir, Range, Edits, Hit);
+	bool bHit = Mode != EViewMode::FreeCam && T.Trace(From, Dir, Range, Edits, Hit);
+	if (Mode == EViewMode::Planning || bBuildMode)
+	{
+		FVector3d StructureHit;
+		if (Planet->GetStructures()->GetSet().Trace(From, Dir, bHit ? FVector3d::Dist(From, Hit) : Range, StructureHit))
+		{
+			Hit = StructureHit;
+			bHit = true;
+		}
+	}
 
 	UpdateInspect(Hit, bHit);
 
@@ -589,11 +625,13 @@ void AAstronautPawn::UpdateTool(APlayerController* PC, double Dt)
 	AimRock = T.RockAt(Hit - BrushNormal * 0.3, Edits);
 
 	FVector3d Center = Hit;
-	SculptBrush::ProjectSurface([this](const FVector3d& P) { return Terrain->Density(P); }, Hit, BrushNormal, Radius * 0.6, Center);
+	SculptBrush::ProjectSurface([this](const FVector3d &P) { return Terrain->Density(P); }, Hit, BrushNormal, Radius * 0.6, Center);
 
 	const bool bCtrl = !bAutomated && (PC->IsInputKeyDown(EKeys::LeftControl) || PC->IsInputKeyDown(EKeys::RightControl));
-	const bool bDig = !bAutomated && PC->IsInputKeyDown(EKeys::RightMouseButton);
-	const bool bBuild = !bAutomated && !bDig && PC->IsInputKeyDown(EKeys::LeftMouseButton) && !PC->bShowMouseCursor;
+	const bool bDig =
+		!LoadJob.IsValid() && !bAutomated && !bToolClickConsumed && !PC->bShowMouseCursor && PC->IsInputKeyDown(EKeys::RightMouseButton);
+	const bool bBuild =
+		!LoadJob.IsValid() && !bAutomated && !bToolClickConsumed && !bDig && PC->IsInputKeyDown(EKeys::LeftMouseButton) && !PC->bShowMouseCursor;
 	const bool bGrade = bDig && bCtrl && State.bGrounded;
 	if (bGrade && !bGrading)
 		GradePoint = Center; // the pad's height is where the grading started
@@ -603,37 +641,30 @@ void AAstronautPawn::UpdateTool(APlayerController* PC, double Dt)
 	{
 		DigWork = SculptBrush::Charge(DigWork, Dt, BrushPace(), 1);
 		Status = bGrade ? FString(TEXT("grading a flat pad"))
-			: bDig ? FString::Printf(TEXT("sculpting - %s, hardness x%.1f"), FPlanetField::MaterialName(AimRock.Material), AimRock.Hardness)
-			: FString(TEXT("building"));
+				 : bDig ? FString::Printf(TEXT("sculpting - %s, hardness x%.1f"), FPlanetField::MaterialName(AimRock.Material), AimRock.Hardness)
+						: FString(TEXT("building"));
 		if (DigWork >= 1.0 && !Terrain->IsEditPending())
 		{
-			if (bDig && !Suit.TryPay(FSuit::PowerPerBite))
+
+			FEditOp Op;
+			if (bGrade)
 			{
-				Status = TEXT("suit battery flat - stand still to recharge");
-				DigWork = 0;
+				// Level to the plane through the starting point, under gravity's up.
+				const FVector3d Up = GradePoint.GetSafeNormal();
+				const FVector3d OnPlane = Center - Up * (Center - GradePoint).Dot(Up);
+				Op = FEditOp::Flatten(OnPlane, Up, Heading, Radius, Radius, FMath::Max(1.5, Radius * 0.8), 0, Radius * 0.35);
 			}
 			else
 			{
-				FEditOp Op;
-				if (bGrade)
-				{
-					// Level to the plane through the starting point, under gravity's up.
-					const FVector3d Up = GradePoint.GetSafeNormal();
-					const FVector3d OnPlane = Center - Up * (Center - GradePoint).Dot(Up);
-					Op = FEditOp::Flatten(OnPlane, Up, Heading, Radius, Radius, FMath::Max(1.5, Radius * 0.8), 0, Radius * 0.35);
-				}
-				else
-				{
-					const double Depth = SculptBrush::Depth(Radius, bDig ? AimRock.Hardness : 1.0, bGod);
-					Op = FEditOp::Sculpt(Center, -BrushNormal, Radius, bDig ? Depth : -Depth);
-				}
-				TWeakObjectPtr<AAstronautPawn> Self(this);
-				if (Terrain->RequestEdit(Op, [Self](const FEditResult& R)
-				{
-					if (AAstronautPawn* P = Self.Get())
-						P->PayOut(R);
-				}))
-					DigWork -= 1.0;
+				const double Depth = SculptBrush::Depth(Radius, bDig ? AimRock.Hardness : 1.0, bGod);
+				Op = FEditOp::Sculpt(Center, -BrushNormal, Radius, bDig ? Depth : -Depth);
+			}
+			if (SubmitEdit(Op, bDig))
+				DigWork -= 1.0;
+			else if (!Suit.bGodMode && Suit.Power < FSuit::PowerPerBite)
+			{
+				Status = TEXT("suit battery flat - stand still to recharge");
+				DigWork = 0;
 			}
 		}
 	}
@@ -642,14 +673,21 @@ void AAstronautPawn::UpdateTool(APlayerController* PC, double Dt)
 		// Releasing cancels unfinished work.
 		DigWork = 0;
 		Status = bInReach ? FString::Printf(TEXT("%s, hardness x%.1f"), FPlanetField::MaterialName(AimRock.Material), AimRock.Hardness)
-			: FString(TEXT("out of reach"));
+						  : FString(TEXT("out of reach"));
+	}
+	if (bGrading)
+	{
+		const double Height = GradePoint.Length() - T.Field.GetRadius();
+		const double Error = (Center - GradePoint).Dot(GradePoint.GetSafeNormal());
+		const double Slope = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(BrushNormal.Dot(Center.GetSafeNormal()), -1.0, 1.0)));
+		Status += FString::Printf(TEXT(" | target %+.2f m | cut/fill %+.2f m | slope %.1f deg"), Height, Error, Slope);
 	}
 	DrawCursor(Center, BrushNormal, Radius, BiteProgress(), bInReach);
 }
 
-void AAstronautPawn::UpdateBuild(APlayerController* PC, const FVector3d& Hit, bool bHit, bool bInReachToPlace)
+void AAstronautPawn::UpdateBuild(APlayerController *PC, const FVector3d &Hit, bool bHit, bool bInReachToPlace)
 {
-	AStructuresActor* S = Planet->GetStructures();
+	AStructuresActor *S = Planet->GetStructures();
 	bPlacementTarget = bHit;
 	if (!bHit)
 	{
@@ -658,15 +696,18 @@ void AAstronautPawn::UpdateBuild(APlayerController* PC, const FVector3d& Hit, bo
 	}
 	const FVector3d Up = Hit.GetSafeNormal();
 	const FVector3d Base = Mode == EViewMode::Planning ? PlanHeading : Heading;
-	const FVector3d Forward = RotateAbout(Orthonormal(Base, Up, Base), Up, FMath::DegreesToRadians(BuildYawDeg));
-	Placement = S->Check(BuildType, Hit, Forward);
+	FVector3d Forward = RotateAbout(Orthonormal(Base, Up, Base), Up, FMath::DegreesToRadians(BuildYawDeg));
+	const FVector3d Point = bSnap ? S->Snap(BuildType, Hit, Forward) : Hit;
+	Placement = S->Check(BuildType, Point, Forward, bSnap);
+	bInReachToPlace =
+		bInReachToPlace && (Mode == EViewMode::Planning || Suit.bGodMode || FVector3d::Dist(State.Position, Placement.Position) <= BuildReach);
 	if (Placement.bValid && !bInReachToPlace)
 	{
 		Placement.bValid = false;
 		Placement.Reason = TEXT("too far - walk closer, or plan it from above (O)");
 	}
 	S->ShowPreview(BuildType, Placement);
-	if (bAutomated)
+	if (LoadJob.IsValid() || bAutomated || bToolClickConsumed || (Mode != EViewMode::Planning && PC->bShowMouseCursor))
 		return;
 	if (PC->WasInputKeyJustPressed(EKeys::LeftMouseButton))
 	{
@@ -680,7 +721,7 @@ void AAstronautPawn::UpdateBuild(APlayerController* PC, const FVector3d& Hit, bo
 	}
 	if ((PC->WasInputKeyJustPressed(EKeys::RightMouseButton) || PC->WasInputKeyJustPressed(EKeys::X)) && Hovered != 0)
 	{
-		const FStructure* Found = S->GetSet().Find(Hovered);
+		const FStructure *Found = S->GetSet().Find(Hovered);
 		const FString Name = Found != nullptr ? FStructureSet::NameOf(Found->Type) : TEXT("structure");
 		if (S->Remove(Hovered))
 			Toast(FString::Printf(TEXT("Removed %s #%u"), *Name, Hovered), FLinearColor(1.f, 0.8f, 0.5f));
@@ -688,14 +729,14 @@ void AAstronautPawn::UpdateBuild(APlayerController* PC, const FVector3d& Hit, bo
 	}
 }
 
-void AAstronautPawn::UpdateInspect(const FVector3d& Hit, bool bHit)
+void AAstronautPawn::UpdateInspect(const FVector3d &Hit, bool bHit)
 {
 	Inspect.Reset();
 	Hovered = 0;
 	if (!bHit || (Mode != EViewMode::Planning && !bBuildMode))
 		return;
-	const FPlanetTerrain& T = Terrain->GetTerrain();
-	const FTerrainEdits* Edits = Terrain->GetEdits();
+	const FPlanetTerrain &T = Terrain->GetTerrain();
+	const FTerrainEdits *Edits = Terrain->GetEdits();
 	const double R = T.Field.GetRadius();
 	const FVector3d Up = Hit.GetSafeNormal();
 	const FVector3d N = T.Normal(Hit, Edits, 0.5);
@@ -704,76 +745,101 @@ void AAstronautPawn::UpdateInspect(const FVector3d& Hit, bool bHit)
 	const double Depth = (R + Original) - Hit.Length();
 	const FGeoSample Rock = T.RockAt(Hit - N * 0.3, Edits);
 
-	if (const FStructure* S = Planet->GetStructures()->GetSet().At(Hit))
+	if (const FStructure *S = Planet->GetStructures()->GetSet().At(Hit))
 	{
 		Hovered = S->Id;
 		Inspect.Add(FString::Printf(TEXT("%s #%u  (body %d)"), FStructureSet::NameOf(S->Type), S->Id, S->BodyId));
+		if (S->Type == EStructureType::Beacon)
+			Inspect.Add(S->Name + TEXT("  (select, then N to rename)"));
 	}
 	Inspect.Add(FString::Printf(TEXT("%s, hardness x%.1f"), FPlanetField::MaterialName(Rock.Material), Rock.Hardness));
-	if (const FDeposit* D = T.Field.DepositAt(Hit - N * 1.0))
+	if (const FDeposit *D = T.Field.DepositAt(Hit - N * 1.0))
 		Inspect.Add(D->Name);
-	Inspect.Add(FString::Printf(TEXT("ground %+.1f m, slope %.0f deg"), Hit.Length() - R, FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(N.Dot(Up), -1.0, 1.0)))));
+	Inspect.Add(FString::Printf(TEXT("ground %+.1f m, slope %.0f deg"), Hit.Length() - R,
+								FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(N.Dot(Up), -1.0, 1.0)))));
 	if (Depth > 0.3)
 		Inspect.Add(FString::Printf(TEXT("cut %.1f m below the original ground"), Depth));
 	else if (Depth < -0.3)
 		Inspect.Add(FString::Printf(TEXT("built %.1f m above the original ground"), -Depth));
 	Inspect.Add(FString::Printf(TEXT("%.0f m from the astronaut"), FVector3d::Dist(Hit, State.Position)));
-	if (Planet->GetFluids() != nullptr)
-	{
-		const int32 Region = Planet->GetFluids()->RegionAt(Hit + N * 0.3);
-		if (Region != INDEX_NONE)
-			Inspect.Add(FString::Printf(TEXT("water region %d (Y in the walking view toggles a spring)"), Region));
-	}
 }
 
-void AAstronautPawn::DrawCursor(const FVector3d& Center, const FVector3d& Normal, double Radius, double Progress, bool bReady)
+void AAstronautPawn::DrawCursor(const FVector3d &Center, const FVector3d &Normal, double Radius, double Progress, bool bReady)
 {
-	FVector3d T1 = Normal.Cross(FMath::Abs(Normal.Z) < 0.9 ? FVector3d(0, 0, 1) : FVector3d(1, 0, 0)).GetSafeNormal();
-	FVector3d T2 = Normal.Cross(T1);
-	const double Distance = FVector3d::Dist(EyePosition(), Center);
-	const double Width = FMath::Max(0.025, Distance * 0.0035);
-	const FVector Origin = Terrain->PlanetToWorld(Center);
-	auto Density = [this](const FVector3d& P) { return Terrain->Density(P); };
-
-	TArray<FVector> Verts;
-	TArray<int32> Tris;
-	TArray<FColor> Colors;
-	TArray<FVector> Normals;
-	auto Ring = [&](double R, int32 Segments, double Fraction, const FColor& Color)
+	const double Width = FMath::Max(0.025, FVector3d::Dist(EyePosition(), Center) * 0.0035);
+	const uint32 Version = Terrain->GetEdits()->GetVersion();
+	const FColor Color = bGrading ? FColor(240, 200, 80) : bReady ? FColor(80, 180, 255) : FColor(200, 60, 50);
+	const bool bGeometry = CursorRadius != Radius || CursorVersion != Version || FVector3d::DistSquared(CursorCenter, Center) > 0.0004 ||
+						   CursorNormal.Dot(Normal) < 0.9999 || FMath::Abs(CursorWidth - Width) > FMath::Max(0.002, Width * 0.1);
+	const bool bColor = CursorColor != Color;
+	const int32 Segments = FMath::Clamp(FMath::RoundToInt(Progress * 32), 0, 32);
+	if (bGeometry)
 	{
-		const int32 Base = Verts.Num();
-		const int32 Count = FMath::Max(2, int32(Segments * Fraction) + 1);
-		for (int32 I = 0; I < Count; I++)
+		const FVector3d T1 = Normal.Cross(FMath::Abs(Normal.Z) < 0.9 ? FVector3d(0, 0, 1) : FVector3d(1, 0, 0)).GetSafeNormal();
+		const FVector3d T2 = Normal.Cross(T1);
+		const FVector Origin = Terrain->PlanetToWorld(Center);
+		for (int32 Ring = 0; Ring < 2; ++Ring)
 		{
-			const double A = 2 * UE_DOUBLE_PI * Fraction * I / (Count - 1);
-			const FVector3d Dir = T1 * FMath::Cos(A) + T2 * FMath::Sin(A);
-			FVector3d P = Center + Dir * R;
-			FVector3d Q;
-			if (SculptBrush::ProjectSurface(Density, P, Normal, FMath::Max(0.5, R * 0.6), Q))
-				P = Q;
-			P += Normal * 0.04;
-			for (int32 Side = 0; Side < 2; Side++)
+			const int32 N = Ring == 0 ? 64 : 32;
+			const double R = Radius * (Ring == 0 ? 1.0 : 0.35);
+			CursorVerts[Ring].Reset();
+			CursorNormals[Ring].Reset();
+			CursorTriangles[Ring].Reset();
+			CursorColors[Ring].Reset();
+			for (int32 I = 0; I <= N; ++I)
 			{
-				const FVector3d V = P + Dir * (Side == 0 ? -Width : Width);
-				Verts.Add(Terrain->PlanetToWorld(V) - Origin);
-				Normals.Add(Terrain->PlanetDirToWorld(Normal));
-				Colors.Add(Color);
-			}
-			if (I > 0)
-			{
-				const int32 A0 = Base + (I - 1) * 2, A1 = A0 + 1, B0 = A0 + 2, B1 = A0 + 3;
-				Tris.Append({ A0, B0, A1, A1, B0, B1, A0, A1, B0, A1, B1, B0 }); // both faces
+				const double A = 2 * UE_DOUBLE_PI * I / N;
+				const FVector3d Dir = T1 * FMath::Cos(A) + T2 * FMath::Sin(A);
+				FVector3d P = Center + Dir * R, Q;
+				if (SculptBrush::ProjectSurface([this](const FVector3d &At) { return Terrain->Density(At); }, P, Normal, FMath::Max(0.5, R * 0.6), Q))
+					P = Q;
+				P += Normal * 0.04;
+				for (int32 Side = 0; Side < 2; ++Side)
+				{
+					CursorVerts[Ring].Add(Terrain->PlanetToWorld(P + Dir * (Side == 0 ? -Width : Width)) - Origin);
+					CursorNormals[Ring].Add(Terrain->PlanetDirToWorld(Normal));
+					CursorColors[Ring].Add(Ring == 0 ? Color : FColor(220, 240, 255));
+				}
+				if (I > 0)
+				{
+					const int32 A0 = (I - 1) * 2, A1 = A0 + 1, B0 = A0 + 2, B1 = A0 + 3;
+					CursorTriangles[Ring].Append({A0, B0, A1, A1, B0, B1, A0, A1, B0, A1, B1, B0});
+				}
 			}
 		}
-	};
-	const FColor Main = bGrading ? FColor(240, 200, 80) : bReady ? FColor(80, 180, 255) : FColor(200, 60, 50);
-	Ring(Radius, 64, 1.0, Main);
-	if (Progress > 0.01)
-		Ring(Radius * 0.35, 32, Progress, FColor(220, 240, 255));
-	Cursor->SetWorldLocationAndRotation(Origin, FQuat::Identity);
-	Cursor->CreateMeshSection(0, Verts, Tris, Normals, TArray<FVector2D>(), Colors, TArray<FProcMeshTangent>(), false);
-	if (Planet != nullptr)
-		Cursor->SetMaterial(0, Planet->CursorMaterial());
+		CursorCenter = Center;
+		CursorNormal = Normal;
+		CursorRadius = Radius;
+		CursorWidth = Width;
+		CursorVersion = Version;
+		Cursor->SetWorldLocationAndRotation(Origin, FQuat::Identity);
+	}
+	if (bGeometry || bColor)
+	{
+		for (FColor &C : CursorColors[0])
+			C = Color;
+		if (Cursor->GetProcMeshSection(0) == nullptr)
+			Cursor->CreateMeshSection(0, CursorVerts[0], CursorTriangles[0], CursorNormals[0], TArray<FVector2D>(), CursorColors[0],
+									  TArray<FProcMeshTangent>(), false);
+		else
+			Cursor->UpdateMeshSection(0, CursorVerts[0], CursorNormals[0], TArray<FVector2D>(), CursorColors[0], TArray<FProcMeshTangent>());
+	}
+	if (bGeometry || Segments != CursorSegments)
+	{
+		if (Segments == 0)
+			Cursor->ClearMeshSection(1);
+		else
+		{
+			TArray<int32> Indices;
+			Indices.Append(CursorTriangles[1].GetData(), Segments * 12);
+			Cursor->CreateMeshSection(1, CursorVerts[1], Indices, CursorNormals[1], TArray<FVector2D>(), CursorColors[1], TArray<FProcMeshTangent>(),
+									  false);
+			Cursor->SetMaterial(1, Planet->CursorMaterial());
+		}
+	}
+	CursorSegments = Segments;
+	CursorColor = Color;
+	Cursor->SetMaterial(0, Planet->CursorMaterial());
 	Cursor->SetVisibility(true);
 }
 
@@ -782,7 +848,7 @@ void AAstronautPawn::HideCursor()
 	Cursor->SetVisibility(false);
 }
 
-void AAstronautPawn::Toast(const FString& Text, const FLinearColor& Color)
+void AAstronautPawn::Toast(const FString &Text, const FLinearColor &Color)
 {
 	FHudToast T;
 	T.Text = Text;
@@ -812,7 +878,7 @@ void AAstronautPawn::SetAutomated(bool bOn)
 		bShowHints = false;
 }
 
-void AAstronautPawn::DirectWalk(const FVector3d& Ground, const FVector3d& Forward, double PitchDeg)
+void AAstronautPawn::DirectWalk(const FVector3d &Ground, const FVector3d &Forward, double PitchDeg)
 {
 	SetMode(EViewMode::Walk, nullptr);
 	State = FCharacterState();
@@ -826,7 +892,7 @@ void AAstronautPawn::DirectWalk(const FVector3d& Ground, const FVector3d& Forwar
 	UpdateCamera(0);
 }
 
-void AAstronautPawn::DirectFreeCam(const FVector3d& Eye, const FVector3d& Target)
+void AAstronautPawn::DirectFreeCam(const FVector3d &Eye, const FVector3d &Target)
 {
 	SetMode(EViewMode::FreeCam, nullptr);
 	FreeCamPosition = Eye;
@@ -837,7 +903,7 @@ void AAstronautPawn::DirectFreeCam(const FVector3d& Eye, const FVector3d& Target
 	UpdateCamera(0);
 }
 
-void AAstronautPawn::DirectPlanning(const FVector3d& Focus, double Distance, double PitchDeg, const FVector3d& InHeading)
+void AAstronautPawn::DirectPlanning(const FVector3d &Focus, double Distance, double PitchDeg, const FVector3d &InHeading)
 {
 	SetMode(EViewMode::Planning, nullptr);
 	PlanFocus = Focus;
@@ -864,12 +930,7 @@ bool AAstronautPawn::DirectBite(double Radius, double Depth)
 	if (!Terrain->GetTerrain().Trace(EyePosition(), ViewForward(), 200.0, Terrain->GetEdits(), Hit))
 		return false;
 	const FVector3d N = Terrain->Normal(Hit);
-	TWeakObjectPtr<AAstronautPawn> Self(this);
-	return Terrain->RequestEdit(FEditOp::Sculpt(Hit, -N, Radius, Depth), [Self](const FEditResult& R)
-	{
-		if (AAstronautPawn* P = Self.Get())
-			P->PayOut(R);
-	});
+	return SubmitEdit(FEditOp::Sculpt(Hit, -N, Radius, Depth), false);
 }
 
 // ---- saves ----
@@ -886,12 +947,10 @@ void AAstronautPawn::SaveGame()
 		Toast(TEXT("Save while standing on the ground"), FLinearColor(1.f, 0.6f, 0.3f));
 		return;
 	}
-	FString Error;
-	if (SaveTo(SavePath(), Error))
-		Toast(FString::Printf(TEXT("Saved (%d edited bricks, %d structures)"), Terrain->GetEdits()->NumBricks(),
-			Planet->GetStructures()->GetSet().All().Num()), FLinearColor(0.6f, 1.f, 0.6f));
+	if (BeginSaveTo(SavePath()))
+		Toast(TEXT("Saving..."));
 	else
-		Toast(FString::Printf(TEXT("Save failed: %s"), *Error), FLinearColor(1.f, 0.3f, 0.3f));
+		Toast(TEXT("Save/load already in progress"));
 }
 
 void AAstronautPawn::LoadGame()
@@ -901,197 +960,265 @@ void AAstronautPawn::LoadGame()
 		Toast(TEXT("Load while standing on the ground"), FLinearColor(1.f, 0.6f, 0.3f));
 		return;
 	}
-	FString Error;
-	if (LoadFrom(SavePath(), Error))
-		Toast(FString::Printf(TEXT("Loaded (%d edited bricks, %d structures)"), Terrain->GetEdits()->NumBricks(),
-			Planet->GetStructures()->GetSet().All().Num()), FLinearColor(0.6f, 1.f, 0.6f));
+	if (BeginLoadFrom(SavePath()))
+		Toast(TEXT("Loading..."));
 	else
-		Toast(Error, FLinearColor(1.f, 0.3f, 0.3f));
+		Toast(TEXT("Save/load already in progress"));
 }
 
-bool AAstronautPawn::SaveTo(const FString& Path, FString& OutError)
+FWorldSaveData AAstronautPawn::CaptureSave() const
 {
-	FBufferArchive Ar;
-	uint32 Magic = SaveMagic;
-	int32 Version = SaveVersion;
-	double Radius = Terrain->RadiusMeters;
-	int32 Seed = Terrain->Seed;
-	Ar << Magic << Version << Radius << Seed;
-
-	FBufferArchive Body;
-	auto Section = [&Body](uint32 Id, TFunctionRef<void(FArchive&)> Write)
+	TRACE_CPUPROFILER_EVENT_SCOPE(StellarSaveSnapshot);
+	FWorldSaveData D;
+	D.Position = Mode == EViewMode::FreeCam ? FreeCamPosition : State.Position;
+	D.Heading = Heading;
+	D.Pitch = Pitch;
+	D.Power = Suit.Power;
+	D.bGod = Suit.bGodMode;
+	D.Pace = PaceSetting;
+	D.Brush = RadiusSetting;
+	D.Inventory = Inventory;
+	D.Credit = Credit;
+	D.Edits = Terrain->GetEditsSnapshot();
+	D.Structures = Planet->GetStructures()->GetSet();
+	D.bSite = Planet->HasTestSite();
+	return D;
+}
+bool AAstronautPawn::SaveTo(const FString &Path, FString &OutError)
+{
+	if (IsSaveLoadPending())
 	{
-		FBufferArchive Payload;
-		Write(Payload);
-		int64 Size = Payload.Num();
-		Body << Id << Size;
-		Body.Serialize(Payload.GetData(), Payload.Num());
-	};
-	Section(Tag("PLYR"), [this](FArchive& A)
-	{
-		FVector3d Position = Mode == EViewMode::Walk ? State.Position : Mode == EViewMode::FreeCam ? FreeCamPosition : State.Position;
-		A << Position << Heading << Pitch << Suit.Power << Suit.bGodMode << PaceSetting << RadiusSetting;
-	});
-	Section(Tag("INVT"), [this](FArchive& A)
-	{
-		Inventory.Serialize(A);
-		Credit.Serialize(A);
-	});
-	Section(Tag("EDIT"), [this](FArchive& A)
-	{
-		FTerrainEdits Copy = *Terrain->GetEdits();
-		Copy.Serialize(A);
-	});
-	Section(Tag("STRC"), [this](FArchive& A) { Planet->GetStructures()->GetSet().Serialize(A); });
-	Section(Tag("FLUD"), [this](FArchive& A) { Planet->GetFluids()->Serialize(A); });
-	Section(Tag("SITE"), [this](FArchive& A)
-	{
-		bool bSite = Planet->HasTestSite();
-		A << bSite;
-	});
-
-	// Compress the body (edit bricks are mostly smooth offsets: several times smaller).
-	int64 RawSize = Body.Num();
-	int32 Packed = FCompression::CompressMemoryBound(NAME_Oodle, int32(RawSize));
-	TArray<uint8> Compressed;
-	Compressed.SetNumUninitialized(Packed);
-	if (!FCompression::CompressMemory(NAME_Oodle, Compressed.GetData(), Packed, Body.GetData(), int32(RawSize)))
-	{
-		OutError = TEXT("could not compress the save");
+		OutError = TEXT("save/load already in progress");
 		return false;
 	}
-	Ar << RawSize << Packed;
-	Ar.Serialize(Compressed.GetData(), Packed);
-
-	// Write a temporary file, then replace: the previous save is kept as a backup.
-	const FString Temp = Path + TEXT(".tmp"), Backup = Path + TEXT(".bak");
-	if (!FFileHelper::SaveArrayToFile(Ar, *Temp))
+	Terrain->FlushEdits();
+	FWorldSaveContext C(Terrain->GetTerrain().Field, Terrain->Seed, Terrain->GetTerrain().LeafStride());
+	const bool Ok = StellarSave::Write(Path, C, CaptureSave(), Path == RecoveredSavePath, OutError);
+	if (Ok && Path == RecoveredSavePath)
+		RecoveredSavePath.Reset();
+	return Ok;
+}
+bool AAstronautPawn::LoadFrom(const FString &Path, FString &OutError)
+{
+	if (IsSaveLoadPending())
 	{
-		OutError = TEXT("could not write the file");
+		OutError = TEXT("save/load already in progress");
 		return false;
 	}
-	IFileManager& FM = IFileManager::Get();
-	if (FM.FileExists(*Path))
-		FM.Move(*Backup, *Path, true);
-	FM.Move(*Path, *Temp, true);
+	FWorldSaveContext C(Terrain->GetTerrain().Field, Terrain->Seed, Terrain->GetTerrain().LeafStride());
+	FWorldSaveResult Result = StellarSave::Read(Path, C);
+	OutError = Result.Error;
+	if (!Result.bSuccess)
+		return false;
+	RecoveredSavePath = Result.bRecovered ? Path : FString();
+	ApplyLoaded(*Result.Data);
+	if (Result.bRecovered)
+		Toast(TEXT("Recovered the previous save from .bak"));
 	return true;
 }
-
-bool AAstronautPawn::LoadFrom(const FString& Path, FString& OutError)
+void AAstronautPawn::ApplyLoaded(FWorldSaveData &D)
 {
-	TArray<uint8> Bytes;
-	if (!FFileHelper::LoadFileToArray(Bytes, *Path))
-	{
-		OutError = TEXT("No save to load");
-		return false;
-	}
-	FMemoryReader Ar(Bytes);
-	uint32 Magic = 0;
-	int32 Version = 0, Seed = 0;
-	double Radius = 0;
-	Ar << Magic << Version << Radius << Seed;
-	if (Magic != SaveMagic || Version < 1 || Version > SaveVersion || Radius != Terrain->RadiusMeters || Seed != Terrain->Seed)
-	{
-		OutError = TEXT("Save is for another planet or version");
-		return false;
-	}
-
-	// Everything is read and validated before the running world changes.
-	FVector3d Position, NewHeading;
-	double NewPitch = 0, Power = 0, Pace = 1, Brush = 2.5;
-	bool bGod = false;
-	FInventory NewInventory;
-	FMiningCredit NewCredit;
-	TSharedRef<FTerrainEdits> NewEdits = MakeShared<FTerrainEdits>(Terrain->GetTerrain().LeafStride());
-	FStructureSet NewStructures;
-	TArray<uint8> Fluids;
-	bool bHasStructures = false, bSite = false;
-	auto ReadPlayer = [&](FArchive& A) { A << Position << NewHeading << NewPitch << Power << bGod << Pace << Brush; };
-	if (Version == 1)
-	{
-		// Version 1: one fixed layout, no structures or water.
-		ReadPlayer(Ar);
-		NewInventory.Serialize(Ar);
-		NewCredit.Serialize(Ar);
-		NewEdits->Serialize(Ar);
-	}
-	else
-	{
-		int64 RawSize = 0;
-		int32 Packed = 0;
-		Ar << RawSize << Packed;
-		if (Ar.IsError() || RawSize < 0 || RawSize > (int64(1) << 31) || Packed < 0 || Ar.Tell() + Packed > Ar.TotalSize())
-		{
-			OutError = TEXT("Save is damaged");
-			return false;
-		}
-		TArray<uint8> Raw;
-		Raw.SetNumUninitialized(int32(RawSize));
-		if (!FCompression::UncompressMemory(NAME_Oodle, Raw.GetData(), int32(RawSize), Bytes.GetData() + Ar.Tell(), Packed))
-		{
-			OutError = TEXT("Save is damaged");
-			return false;
-		}
-		FMemoryReader Body(Raw);
-		while (!Body.AtEnd() && !Body.IsError())
-		{
-			uint32 Id = 0;
-			int64 Size = 0;
-			Body << Id << Size;
-			const int64 End = Body.Tell() + Size;
-			if (Size < 0 || End > Body.TotalSize())
-			{
-				OutError = TEXT("Save is damaged");
-				return false;
-			}
-			if (Id == Tag("PLYR")) ReadPlayer(Body);
-			else if (Id == Tag("INVT")) { NewInventory.Serialize(Body); NewCredit.Serialize(Body); }
-			else if (Id == Tag("EDIT")) NewEdits->Serialize(Body);
-			else if (Id == Tag("STRC")) { NewStructures.Serialize(Body); bHasStructures = true; }
-			else if (Id == Tag("FLUD")) { Fluids.SetNumUninitialized(int32(Size)); Body.Serialize(Fluids.GetData(), Size); }
-			else if (Id == Tag("SITE")) Body << bSite;
-			// Unknown sections (from newer builds) are skipped.
-			Body.Seek(End);
-		}
-		if (Body.IsError())
-		{
-			OutError = TEXT("Save is damaged");
-			return false;
-		}
-	}
-	if (Ar.IsError() || Position.ContainsNaN() || NewHeading.ContainsNaN() || !FMath::IsFinite(Power)
-		|| !FMath::IsNearlyEqual(NewEdits->GetSpacing(), Terrain->GetTerrain().LeafStride()))
-	{
-		OutError = TEXT("Save is damaged");
-		return false;
-	}
-
-	Terrain->SetEdits(NewEdits);
-	if (bSite && !Planet->HasTestSite())
-		Terrain->MutableTerrain().Field.SetDeposits(FTestSitePlan::Build(Terrain->GetTerrain(), Planet->SiteSurface, Planet->SiteUp, Planet->SiteForward).Deposits);
-	AStructuresActor* S = Planet->GetStructures();
-	S->GetSet() = bHasStructures ? NewStructures : FStructureSet();
+	TRACE_CPUPROFILER_EVENT_SCOPE(StellarLoadCommit);
+	Terrain->SetEdits(D.Edits.ToSharedRef());
+	if (D.bSite && !Planet->HasTestSite())
+		Terrain->MutableTerrain().Field.SetDeposits(
+			FTestSitePlan::Build(Terrain->GetTerrain(), Planet->SiteSurface, Planet->SiteUp, Planet->SiteForward).Deposits);
+	AStructuresActor *S = Planet->GetStructures();
+	S->GetSet() = MoveTemp(D.Structures);
 	S->Rebuild();
-	if (Fluids.Num() > 0)
-	{
-		FMemoryReader FA(Fluids);
-		Planet->GetFluids()->Serialize(FA);
-	}
-
-	SetMode(EViewMode::Walk, Cast<APlayerController>(GetController()));
+	CursorVersion = MAX_uint32;
+	SetMode(EViewMode::Walk, Cast<APlayerController>(GetController()), false);
 	State = FCharacterState();
-	State.Position = Position;
+	State.Position = D.Position;
 	DropToGround();
-	Heading = Orthonormal(NewHeading, State.Up, Heading);
+	Heading = Orthonormal(D.Heading, State.Up, Heading);
 	CamUp = State.Up;
-	Pitch = NewPitch;
-	Suit.Power = Power;
-	Suit.bGodMode = bGod;
-	PaceSetting = Pace;
-	RadiusSetting = Brush;
-	Inventory = NewInventory;
-	Credit = NewCredit;
+	Pitch = D.Pitch;
+	Suit.Power = D.Power;
+	Suit.bGodMode = D.bGod;
+	PaceSetting = D.Pace;
+	RadiusSetting = D.Brush;
+	Inventory = MoveTemp(D.Inventory);
+	Credit = D.Credit;
 	bFlightActive = false;
 	JumpJet.Reset();
+}
+bool AAstronautPawn::BeginSaveTo(const FString &Path)
+{
+	if (IsSaveLoadPending())
+		return false;
+	PendingIOPath = Path;
+	bLastIOSuccess = false;
+	bQueuedSave = true;
 	return true;
+}
+bool AAstronautPawn::BeginLoadFrom(const FString &Path)
+{
+	if (IsSaveLoadPending())
+		return false;
+	PendingIOPath = Path;
+	bLastIOSuccess = false;
+	FWorldSaveContext C(Terrain->GetTerrain().Field, Terrain->Seed, Terrain->GetTerrain().LeafStride());
+	LoadJob = Async(EAsyncExecution::ThreadPool, [C = MoveTemp(C), Path]() { return StellarSave::Read(Path, C); });
+	return true;
+}
+void AAstronautPawn::PollSaveLoad()
+{
+	if (bQueuedSave && !Terrain->IsEditPending())
+	{
+		bQueuedSave = false;
+		FWorldSaveData D = CaptureSave();
+		FWorldSaveContext C(Terrain->GetTerrain().Field, Terrain->Seed, Terrain->GetTerrain().LeafStride());
+		SaveJob = Async(EAsyncExecution::ThreadPool,
+						[D = MoveTemp(D), C = MoveTemp(C), Path = PendingIOPath, Keep = PendingIOPath == RecoveredSavePath]() mutable {
+							FWorldSaveResult R;
+							R.bSuccess = StellarSave::Write(Path, C, MoveTemp(D), Keep, R.Error);
+							return R;
+						});
+	}
+	if (SaveJob.IsValid() && SaveJob.IsReady())
+	{
+		const FWorldSaveResult R = SaveJob.Get();
+		SaveJob.Reset();
+		bLastIOSuccess = R.bSuccess;
+		if (R.bSuccess && PendingIOPath == RecoveredSavePath)
+			RecoveredSavePath.Reset();
+		Toast(R.bSuccess ? TEXT("Saved") : TEXT("Save failed: ") + R.Error, R.bSuccess ? FLinearColor(.6f, 1, .6f) : FLinearColor(1, .3f, .3f));
+	}
+	// Await terrain idle without blocking a frame; input is held while an async load is pending.
+	if (LoadJob.IsValid() && LoadJob.IsReady() && !Terrain->IsJobRunning() && !Terrain->IsEditPending())
+	{
+		FWorldSaveResult R = LoadJob.Get();
+		LoadJob.Reset();
+		bLastIOSuccess = R.bSuccess;
+		if (R.bSuccess)
+		{
+			RecoveredSavePath = R.bRecovered ? PendingIOPath : FString();
+			ApplyLoaded(*R.Data);
+			Toast(R.bRecovered ? TEXT("Loaded backup") : TEXT("Loaded"), FLinearColor(.6f, 1, .6f));
+		}
+		else
+			Toast(TEXT("Load failed: ") + R.Error, FLinearColor(1, .3f, .3f));
+	}
+}
+
+double AAstronautPawn::WorldDensity(const FVector3d &P) const
+{
+	return Planet->GetStructures()->GetSet().Distance(P, Terrain->Density(P));
+}
+
+FVector3d AAstronautPawn::WorldNormal(const FVector3d &P) const
+{
+	constexpr double H = 0.04;
+	const FVector3d Gradient(WorldDensity(P + FVector3d(H, 0, 0)) - WorldDensity(P - FVector3d(H, 0, 0)),
+							 WorldDensity(P + FVector3d(0, H, 0)) - WorldDensity(P - FVector3d(0, H, 0)),
+							 WorldDensity(P + FVector3d(0, 0, H)) - WorldDensity(P - FVector3d(0, 0, H)));
+	return Gradient.IsNearlyZero() ? P.GetSafeNormal() : Gradient.GetSafeNormal();
+}
+
+bool AAstronautPawn::SubmitEdit(const FEditOp &Op, bool bPayPower)
+{
+	if (Terrain->IsEditPending())
+		return false;
+	const double PreviousPower = Suit.Power;
+	if (bPayPower && !Suit.TryPay(FSuit::PowerPerBite))
+		return false;
+	TWeakObjectPtr<AAstronautPawn> Self(this);
+	const bool bAccepted = Terrain->RequestEdit(Op, [Self](const FEditResult &R) {
+		if (AAstronautPawn *P = Self.Get())
+			P->PayOut(R);
+	});
+	if (!bAccepted)
+		Suit.Power = PreviousPower;
+	return bAccepted;
+}
+
+
+void AAstronautPawn::RenameBeacon()
+{
+	const uint32 Id = Selected != 0 ? Selected : Hovered;
+	const FStructure *S = Planet->GetStructures()->GetSet().Find(Id);
+	if (S == nullptr || S->Type != EStructureType::Beacon)
+	{
+		Toast(TEXT("Select a survey beacon in planning view, then press N"));
+		return;
+	}
+	if (GEngine == nullptr || GEngine->GameViewport == nullptr)
+		return;
+	TSharedPtr<SEditableTextBox> Entry;
+	TWeakObjectPtr<AAstronautPawn> Self(this);
+	const auto FinishNaming = [Self, Id](const FText &Text, ETextCommit::Type Commit) {
+		AAstronautPawn *P = Self.Get();
+		if (P == nullptr || !P->RenameOverlay.IsValid())
+			return;
+		if (Commit == ETextCommit::OnEnter)
+			P->Planet->GetStructures()->GetSet().RenameBeacon(Id, Text.ToString());
+		const TSharedPtr<SWidget> Overlay = MoveTemp(P->RenameOverlay);
+		if (GEngine && GEngine->GameViewport)
+			GEngine->GameViewport->RemoveViewportWidgetContent(Overlay.ToSharedRef());
+		if (APlayerController *PC = Cast<APlayerController>(P->GetController()))
+		{
+			PC->bShowMouseCursor = P->Mode == EViewMode::Planning;
+			if (PC->bShowMouseCursor)
+			{
+				FInputModeGameAndUI Input;
+				Input.SetHideCursorDuringCapture(false);
+				PC->SetInputMode(Input);
+			}
+			else
+				PC->SetInputMode(FInputModeGameOnly());
+		}
+	};
+	Entry = SNew(SEditableTextBox)
+				.Text(FText::FromString(S->Name))
+				.SelectAllTextWhenFocused(true)
+				.ClearKeyboardFocusOnCommit(false) // FinishNaming restores focus; do not clear it afterward.
+				.OnTextCommitted_Lambda(FinishNaming)
+				.OnKeyDownHandler_Lambda([FinishNaming](const FGeometry &, const FKeyEvent &Key) {
+					if (Key.GetKey() == EKeys::Escape)
+					{
+						FinishNaming(FText::GetEmpty(), ETextCommit::OnCleared);
+						return FReply::Handled();
+					}
+					return FReply::Unhandled();
+				});
+	// clang-format off
+	const TSharedRef<SVerticalBox> Fields = SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight().Padding(0, 0, 0, 12)
+		[ SNew(STextBlock).Text(FText::FromString(TEXT("Beacon name (Enter to save, Escape to cancel)"))) ]
+		+ SVerticalBox::Slot().AutoHeight()
+		[ Entry.ToSharedRef() ];
+	RenameOverlay = SNew(SOverlay)
+		+ SOverlay::Slot().HAlign(HAlign_Center).VAlign(VAlign_Center)
+		[ SNew(SBox).WidthOverride(440)
+			[ SNew(SBorder).Padding(20) [ Fields ] ]
+		];
+	// clang-format on
+
+	GEngine->GameViewport->AddViewportWidgetContent(RenameOverlay.ToSharedRef(), 100);
+	if (APlayerController *PC = Cast<APlayerController>(GetController()))
+	{
+		FInputModeUIOnly Input;
+		Input.SetWidgetToFocus(Entry);
+		PC->SetInputMode(Input);
+		PC->bShowMouseCursor = true;
+	}
+	FSlateApplication::Get().SetKeyboardFocus(Entry);
+}
+
+void AAstronautPawn::EndPlay(const EEndPlayReason::Type Reason)
+{
+	if (bQueuedSave && Terrain)
+	{
+		Terrain->FlushEdits();
+		PollSaveLoad();
+	}
+	if (SaveJob.IsValid())
+		SaveJob.Wait();
+	if (LoadJob.IsValid())
+		LoadJob.Wait();
+	if (RenameOverlay.IsValid() && GEngine && GEngine->GameViewport)
+		GEngine->GameViewport->RemoveViewportWidgetContent(RenameOverlay.ToSharedRef());
+	RenameOverlay.Reset();
+	Super::EndPlay(Reason);
 }

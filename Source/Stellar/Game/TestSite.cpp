@@ -3,7 +3,7 @@
 
 namespace
 {
-	void Tangents(const FVector3d& Up, FVector3d& North, FVector3d& East)
+	void SiteTangents(const FVector3d& Up, FVector3d& North, FVector3d& East)
 	{
 		const FVector3d Reference = FMath::Abs(Up.Z) > 0.99 ? FVector3d(1, 0, 0) : FVector3d(0, 0, 1);
 		East = Reference.Cross(Up).GetSafeNormal();
@@ -11,7 +11,7 @@ namespace
 	}
 
 	/** The direction Metres along the surface from U, at Azimuth from North. */
-	FVector3d Walk(const FVector3d& U, const FVector3d& North, const FVector3d& East, double Azimuth, double Metres, double Radius)
+	FVector3d SiteWalk(const FVector3d& U, const FVector3d& North, const FVector3d& East, double Azimuth, double Metres, double Radius)
 	{
 		const FVector3d T = North * FMath::Cos(Azimuth) + East * FMath::Sin(Azimuth);
 		const double Theta = Metres / Radius;
@@ -40,11 +40,11 @@ FSiteChoice ChooseStartSite(const FPlanetTerrain& Terrain)
 			continue; // not open plain (nor on an escarpment's slope, in a valley or on a landmark)
 		const double H0 = L.Total();
 		FVector3d North, East;
-		Tangents(U, North, East);
+		SiteTangents(U, North, East);
 		// Flat: the ground 30 m around varies by under 2.5 m.
 		bool bFlat = true;
 		for (int32 B = 0; B < 4 && bFlat; B++)
-			bFlat = FMath::Abs(F.Height(Walk(U, North, East, B * UE_DOUBLE_PI / 2, 30, R)) - H0) < 2.5;
+			bFlat = FMath::Abs(F.Height(SiteWalk(U, North, East, B * UE_DOUBLE_PI / 2, 30, R)) - H0) < 2.5;
 		if (!bFlat)
 			continue;
 		const double Eye = R + H0 + 1.7;
@@ -54,7 +54,7 @@ FSiteChoice ChooseStartSite(const FPlanetTerrain& Terrain)
 			const double Az = B * UE_DOUBLE_PI / 12;
 			for (double D : Distances)
 			{
-				const double Rq = R + F.Height(Walk(U, North, East, Az, D, R));
+				const double Rq = R + F.Height(SiteWalk(U, North, East, Az, D, R));
 				const double Theta = D / R;
 				const double Elev = FMath::Atan2(Rq * FMath::Cos(Theta) - Eye, Rq * FMath::Sin(Theta));
 				if (Elev > Score)
@@ -116,7 +116,6 @@ FTestSitePlan FTestSitePlan::Build(const FPlanetTerrain& Terrain, const FVector3
 	// Deep enough that the cavern has at least two metres of rock over it wherever the plain lies.
 	const double Lowest = FMath::Min(FMath::Min(G(0, -100), G(0, -117)), FMath::Min(G(0, -133), G(-6, -133)));
 	const double Pit = FMath::Min(-14.0, Lowest - 12.0);
-	auto RampAt = [Pit](double Y) { return Pit * (-22 - Y) / 70.0; }; // the ramp's floor at local y
 
 	// The ramp: from the yard's left edge down to the pit over 70 m (about 11 degrees), 12 m wide.
 	Segment(0, -22, 0, 0, -92, Pit, 6, 30, 2);
@@ -162,30 +161,5 @@ FTestSitePlan FTestSitePlan::Build(const FPlanetTerrain& Terrain, const FVector3
 	S.Structures.Add({ EStructureType::Beacon, S.At(10.5, -45, G(10.5, -45)), S.Forward });
 	S.Structures.Add({ EStructureType::Beacon, S.At(-2, -131, Pit - 1), S.Forward });
 	S.Structures.Add({ EStructureType::Depot, S.At(28, 15, 0), -S.Forward });
-
-	// Surface water: a mound with a spring, a channel cut down its side and across the plain,
-	// and a basin dug at the end of it - beyond the yard's front edge.
-	const double Mound = G(52, 22), Plain = G(52, 11), Rim = G(52, -4), Basin = G(52, -10);
-	Ops.Add(FEditOp::Fill(S.At(52, 22, Mound - 9), 14));
-	const double Head = Mound + 4.0, Foot = Plain - 0.5, Lip = FMath::Min(Rim - 1.0, Foot - 0.3);
-	Segment(52, 27, Head, 52, 11, Foot, 1.1, 2.5, 0.6);
-	Segment(52, 11, Foot, 52, -5, Lip, 1.1, 2.0, 0.6);
-	Ops.Add(FEditOp::Carve(S.At(52, -10, Basin + 4), 7.5));
-	S.Spring = S.At(52, 26, Head + 0.6);
-	S.Basin = S.At(52, -10, Basin - 2);
-	const double Low = FMath::Min(Basin - 4, Lip - 1), High = Mound + 6;
-	S.SurfaceWater = FFluidFrame::Around(S.At(52, 8, (Low + High) * 0.5), S.Up, S.Forward, FVector3d(18, 48, High - Low), 0.5);
-
-	// The aquifer: a sealed pocket two metres behind the ramp's left wall, low on the ramp.
-	const double Floor60 = RampAt(-60);
-	S.Pocket = S.At(-11, -60, Floor60 - 0.4);
-	S.PocketRadius = 3;
-	Ops.Add(FEditOp::Carve(S.Pocket, S.PocketRadius));
-	S.BreachPoint = S.At(-3.5, -60, Floor60);
-	// Its floor a little below the ramp's, so the pocket drains down to the ramp, not into a sump.
-	for (int32 I = 0; I < 4; I++)
-		S.Breach.Add(FEditOp::Carve(S.At(-3.5 - 1.6 * I, -60, Floor60 + 1.0), 1.3));
-	const double Top = FMath::Max(G(-3, -60), 0.0) + 1, Bottom = Pit - 4;
-	S.Aquifer = FFluidFrame::Around(S.At(-3, -95, (Top + Bottom) * 0.5), S.Up, S.Forward, FVector3d(28, 92, Top - Bottom), 0.5);
 	return S;
 }

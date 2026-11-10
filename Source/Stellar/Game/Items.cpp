@@ -86,11 +86,22 @@ void FInventory::Serialize(FArchive& Ar)
 	if (Ar.IsLoading())
 	{
 		Items.Reset();
+		if (Ar.IsError() || Capacity < 0 || Num < 0 || Num > 256 || int64(Num) * 5 > Ar.TotalSize() - Ar.Tell())
+		{
+			Ar.SetError();
+			return;
+		}
 		for (int32 I = 0; I < Num && !Ar.IsError(); I++)
 		{
 			uint8 Type = 0;
 			int32 Amount = 0;
 			Ar << Type << Amount;
+			if (Ar.IsError() || !(Type <= 8 || (Type >= 10 && Type <= 16) || (Type >= 30 && Type <= 31) || (Type >= 40 && Type <= 42)) ||
+				Amount <= 0 || Items.Contains(EItemType(Type)) || int64(Total()) + Amount > MAX_int32)
+			{
+				Ar.SetError();
+				return;
+			}
 			if (Amount > 0)
 				Items.Add(EItemType(Type), Amount);
 		}
@@ -123,5 +134,12 @@ int32 FMiningCredit::Credit(EGeoMaterial Material, double Volume)
 void FMiningCredit::Serialize(FArchive& Ar)
 {
 	for (double& P : Pending)
+	{
 		Ar << P;
+		if (Ar.IsLoading() && (!FMath::IsFinite(P) || P < 0 || P >= 1))
+		{
+			Ar.SetError();
+			return;
+		}
+	}
 }

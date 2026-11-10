@@ -13,6 +13,6 @@ public class Stellar : ModuleRules
 			"Core", "CoreUObject", "Engine", "InputCore", "ProceduralMeshComponent"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "RHI" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "RHI", "Slate", "SlateCore" });
 	}
 }

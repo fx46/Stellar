@@ -1,0 +1,37 @@
+#pragma once
+#include "CoreMinimal.h"
+#include "Game/Items.h"
+#include "Game/Structures.h"
+#include "Terrain/TerrainEdits.h"
+#include "Terrain/PlanetField.h"
+/** Plain immutable/move-only world snapshots. Worker code never accesses an actor or component. */
+struct FWorldSaveData
+{
+	FVector3d Position = FVector3d::ZeroVector, Heading = FVector3d::ZeroVector;
+	double Pitch = 0, Power = 100, Pace = 1, Brush = 2.5;
+	bool bGod = false, bSite = false;
+	FInventory Inventory;
+	FMiningCredit Credit;
+	TSharedPtr<const FTerrainEdits> Edits;
+	FStructureSet Structures;
+};
+struct FWorldSaveContext
+{
+	double Radius, Spacing;
+	int32 Seed;
+	FWorldSaveContext(const FPlanetField &InField, int32 InSeed, double InSpacing)
+		: Radius(InField.GetRadius()), Spacing(InSpacing), Seed(InSeed)
+	{
+	}
+};
+struct FWorldSaveResult
+{
+	bool bSuccess = false, bRecovered = false;
+	FString Error;
+	TSharedPtr<FWorldSaveData> Data;
+};
+namespace StellarSave
+{
+	bool Write(const FString &Path, const FWorldSaveContext &Context, FWorldSaveData &&Data, bool bPreserveBackup, FString &OutError);
+	FWorldSaveResult Read(const FString &Path, const FWorldSaveContext &Context);
+} // namespace StellarSave

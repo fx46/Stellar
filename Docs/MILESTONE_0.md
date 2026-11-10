@@ -1,5 +1,9 @@
 # Milestone 0 in Unreal: status against the gates
 
+> **Note, 2026-11-09:** terrain fluids were later dropped, and the 0c fluid code, the test
+> site's water features and the water shots (11-14) were removed. The 0c section below is the
+> record of what was built and measured at the time; see the plan's "Scope change, 2026-11-09".
+
 Milestone 0 of the [development plan](DEVELOPMENT_PLAN.md) (with 0b and 0c), carried out on
 the Unreal 5.8 port, judged against the plan and its moodboard. Evidence is reproducible:
 `-shots` and `-trial` runs (see the README), and the automation tests. Reference machine:

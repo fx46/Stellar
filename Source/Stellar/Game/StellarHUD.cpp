@@ -3,7 +3,7 @@
 #include "Game/StellarWorld.h"
 #include "Game/Structures.h"
 #include "Terrain/PlanetTerrainActor.h"
-#include "Terrain/FluidActor.h"
+
 #include "Terrain/RockScatter.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
@@ -67,15 +67,17 @@ void AStellarHUD::DrawHUD()
 		Suit.bGodMode ? FLinearColor(1.f, 0.85f, 0.3f) : Suit.Power < 15 ? FLinearColor(1.f, 0.4f, 0.3f) : FLinearColor(0.7f, 1.f, 0.7f));
 
 	// Bottom centre: the build panel, or the brush.
-	float By = H - 74;
+	float By = H - (P->IsBuildMode() ? 90.f : 74.f);
 	if (P->IsBuildMode() && Mode != EViewMode::FreeCam)
 	{
 		const FPlacementCheck& C = P->GetPlacement();
+		Line(P->IsSnapping() ? TEXT("SNAP ON: pads 8 m, other structures 1 m, rotation 15 deg") : TEXT("SNAP OFF: free placement"), Cx - 170, By,
+			 FLinearColor(0.7f, 0.8f, 0.7f));
 		Line(FString::Printf(TEXT("BUILD  %s   (1 pad  2 depot  3 beacon,  R / wheel rotate)"), FStructureSet::NameOf(P->GetBuildType())), Cx - 170, By,
 			FLinearColor(0.95f, 0.8f, 0.4f));
 		Line(P->HasPlacementTarget() ? (C.bValid ? TEXT("LMB place - ") : TEXT("blocked - ")) + C.Reason : FString(TEXT("aim at the ground")),
 			Cx - 170, By, C.bValid ? FLinearColor(0.6f, 1.f, 0.6f) : FLinearColor(1.f, 0.5f, 0.35f));
-		Line(TEXT("RMB / X remove the structure under the cursor   T leave build mode"), Cx - 170, By, FLinearColor(0.6f, 0.6f, 0.6f));
+		Line(TEXT("RMB / X remove   B toggle snapping   T leave build mode"), Cx - 170, By, FLinearColor(0.6f, 0.6f, 0.6f));
 	}
 	else if (Mode == EViewMode::Walk)
 	{
@@ -106,16 +108,46 @@ void AStellarHUD::DrawHUD()
 		for (int32 I = 0; I < P->GetInspect().Num(); I++)
 			Line(P->GetInspect()[I], Mx, My, I == 0 ? FLinearColor(1.f, 1.f, 1.f) : FLinearColor(0.8f, 0.85f, 0.9f));
 	}
+	// Survey markers stay visible through terrain and show surface distance. Hide the far side of the planet.
+	if (W != nullptr && T != nullptr)
+	{
+		const FVector3d Eye = P->EyePosition();
+		const double R = T->RadiusMeters;
+		for (const FStructure& Beacon : W->GetStructures()->GetSet().All())
+		{
+			if (Beacon.Type != EStructureType::Beacon)
+				continue;
+			const double Angle = FMath::Acos(FMath::Clamp(Eye.GetSafeNormal().Dot(Beacon.Position.GetSafeNormal()), -1.0, 1.0));
+			if (Angle > 0.25)
+				continue;
+			const FVector Target = T->PlanetToWorld(Beacon.Position + Beacon.Up * 7.0);
+			FVector2D Screen;
+			if (GetOwningPlayerController()->ProjectWorldLocationToScreen(Target, Screen) && Screen.X > 20 && Screen.X < Wd - 180 && Screen.Y > 20 &&
+				Screen.Y < H - 150)
+			{
+				float MarkerY = float(Screen.Y);
+				DrawRect(FLinearColor(1.f, 0.8f, 0.2f), float(Screen.X) - 3, MarkerY - 8, 6, 6);
+				Line(Beacon.Name + TEXT("  ") + Distance(Angle * R), float(Screen.X), MarkerY, FLinearColor(1.f, 0.85f, 0.35f));
+			}
+		}
+	}
 	if (P->GetSelected() != 0 && W != nullptr)
 		if (const FStructure* Sel = W->GetStructures()->GetSet().Find(P->GetSelected()))
 		{
 			float Sy = 70;
+			if (Sel->Type == EStructureType::Beacon)
+				Line(Sel->Name + TEXT("  N rename"), 16, Sy, FLinearColor(1.f, 0.85f, 0.35f));
 			Line(FString::Printf(TEXT("SELECTED  %s #%u"), FStructureSet::NameOf(Sel->Type), Sel->Id), 16, Sy, FLinearColor(0.5f, 0.8f, 1.f));
 			Line(FString::Printf(TEXT("body %d, planet frame (%.1f, %.1f, %.1f) km"), Sel->BodyId, Sel->Position.X / 1000, Sel->Position.Y / 1000,
 				Sel->Position.Z / 1000), 16, Sy, FLinearColor(0.75f, 0.8f, 0.85f));
 		}
 
-	// Pockets, top right.
+	if (P->IsSaveLoadPending())
+ {
+  float SaveY=76;
+  Line(TEXT("Saving / loading..."),Wd-220,SaveY,FLinearColor(1.f,.85f,.4f));
+ }
+ // Pockets, top right.
 	float Iy = 16;
 	const FInventory& Inv = P->GetInventory();
 	Line(FString::Printf(TEXT("POCKETS %d / %d"), Inv.Total(), Inv.Capacity), Wd - 200, Iy);
@@ -148,11 +180,8 @@ void AStellarHUD::DrawHUD()
 			T->GetEdits()->NumBricks(), T->GetEdits()->BrickBytes() / (1024.0 * 1024.0)), 16, Py, C);
 		Line(FString::Printf(TEXT("last cut: select %.1f ms, meshed %d nodes in %.0f ms%s%s"), T->LastSelectMs(), T->LastMeshedNodes(),
 			T->LastMeshMs(), T->IsJobRunning() ? TEXT("  [meshing]") : TEXT(""), T->bFreezeLod ? TEXT("  [LOD frozen]") : TEXT("")), 16, Py, C);
-		if (W != nullptr && W->GetFluids() != nullptr)
+		if (W != nullptr && W->GetStructures() != nullptr && W->GetRocks() != nullptr)
 		{
-			const AFluidActor* F = W->GetFluids();
-			Line(FString::Printf(TEXT("water %.1f m3 in %d regions, %d active cells, step %.2f ms, %d springs, %.1f MB"), F->CubicMetres(),
-				F->NumRegions(), F->ActiveCells(), F->LastStepMs(), F->NumSprings(), F->Bytes() / (1024.0 * 1024.0)), 16, Py, C);
 			Line(FString::Printf(TEXT("structures %d   scattered rocks %d in %d tiles"), W->GetStructures()->GetSet().All().Num(),
 				W->GetRocks()->NumRocks(), W->GetRocks()->NumTiles()), 16, Py, C);
 		}
@@ -165,7 +194,7 @@ void AStellarHUD::DrawHUD()
 			TEXT("WASD walk, Shift sprint, Space jump (hold / press again in air: jetpack)"),
 			TEXT("In flight: WASD view-relative, Space up, Ctrl down, Shift boost; release to brake"),
 			TEXT("RMB sculpt, Ctrl+RMB grade, LMB build, wheel pace, Shift+wheel brush size"),
-			TEXT("O planning view   T build mode   L helmet lamp   Y water spring (test site)"),
+			TEXT("O planning view   T build mode   L helmet lamp"),
 			TEXT("G god mode   F free camera / fast travel   Home back to the site"),
 			TEXT("Ctrl+S save   Ctrl+L load   P performance   Ctrl+1 wireframe   Ctrl+2 freeze LOD"),
 			TEXT("Esc release mouse   H hide hints"),

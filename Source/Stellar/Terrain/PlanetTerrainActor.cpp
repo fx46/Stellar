@@ -25,7 +25,8 @@ void APlanetTerrainActor::Initialize()
 	Edits = MakeShared<FTerrainEdits>(Terrain->LeafStride());
 	if (TerrainMaterial == nullptr)
 	{
-		TerrainMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Terrain.M_Terrain"));
+		TerrainMaterial = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Visual/Materials/M_TerrainHQ.M_TerrainHQ"));
+  if (!TerrainMaterial) TerrainMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Terrain.M_Terrain"));
 		if (TerrainMaterial == nullptr)
 			TerrainMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"));
 	}
@@ -86,13 +87,22 @@ FEditResult APlanetTerrainActor::ApplyNow(TConstArrayView<FEditOp> Ops)
 void APlanetTerrainActor::SetEdits(TSharedRef<const FTerrainEdits> NewEdits)
 {
 	WaitForJobs();
+	const FBox3d Changed = Edits->DifferenceBounds(NewEdits.Get());
 	Edits = NewEdits;
 	// Every built node an edit may have touched before or after must be remeshed: forget the
 	// versions so the next job compares against the new snapshot.
 	for (TPair<FNodeKey, FBuilt>& Pair : Built)
-		Pair.Value.EditVersion = MAX_uint32;
+		if (Changed.IsValid && Changed.Intersect(Terrain->ReadBox(Pair.Key)))
+			Pair.Value.EditVersion = MAX_uint32;
 	AppliedFor = FVector3d(TNumericLimits<double>::Max());
 	AppliedEditVersion = MAX_uint32;
+	if (Changed.IsValid)
+	{
+		FEditResult R;
+		R.bChanged = true;
+		R.Changed = Changed;
+		OnEdited.Broadcast(R);
+	}
 }
 
 bool APlanetTerrainActor::CameraPlanet(FVector3d& Out) const
@@ -111,27 +121,23 @@ void APlanetTerrainActor::Tick(float DeltaSeconds)
 	if (!Terrain.IsValid())
 		return;
 
+	DrainReleased();
 	if (EditJob.IsValid() && EditJob.IsReady())
-	{
-		FEditJobResult R = EditJob.Get();
-		EditJob.Reset();
-		Edits = R.Edits.ToSharedRef();
-		if (EditDone)
-		{
-			TFunction<void(const FEditResult&)> Done = MoveTemp(EditDone);
-			EditDone.Reset();
-			Done(R.Result);
-		}
-		OnEdited.Broadcast(R.Result);
-	}
-
+		FlushEdits();
 	if (Job.IsValid())
 	{
 		if (!Job.IsReady())
 			return;
-		FJobResult Result = Job.Get();
+		Pending = MakeUnique<FJobResult>(Job.Get());
 		Job.Reset();
-		Apply(Result);
+		Pending->Meshes.GetKeys(UploadKeys);
+		UploadAt = 0;
+	}
+	if (Pending.IsValid())
+	{
+		StageUploads();
+		if (Pending.IsValid())
+			return;
 	}
 
 	FVector3d Cam;
@@ -209,38 +215,23 @@ APlanetTerrainActor::FJobResult APlanetTerrainActor::RunJob(TSharedRef<FPlanetTe
 void APlanetTerrainActor::Apply(FJobResult& Result)
 {
 	TSet<FNodeKey> InCut(Result.Cut);
-	for (TPair<FNodeKey, TSharedPtr<FNodeMeshData>>& Pair : Result.Meshes)
+	for (TPair<FNodeKey, FBuilt>& Pair : Staged)
 	{
-		const FNodeKey& K = Pair.Key;
-		if (FBuilt* Old = Built.Find(K))
+		if (FBuilt* Old = Built.Find(Pair.Key))
 		{
+			Triangles -= Old->Triangles;
 			if (Old->Component != nullptr)
-			{
-				Triangles -= Old->Triangles;
 				ReleaseComponent(Old->Component);
-			}
 		}
-		FBuilt B;
-		B.Mask = Result.Masks[K];
-		B.EditVersion = Result.Versions[K];
-		if (Pair.Value.IsValid())
-		{
-			FNodeMeshData& Data = *Pair.Value;
-			UProceduralMeshComponent* C = AcquireComponent();
-			C->SetRelativeLocation(Terrain->Octree.Min(K) * UU);
-			C->CreateMeshSection(0, Data.Vertices, Data.Triangles, Data.Normals, TArray<FVector2D>(), Data.Colors,
-				TArray<FProcMeshTangent>(), false);
-			// The material's detail noise reads the planet-frame position: this origin, wrapped to
-			// 4096 m (exact in floats), plus the vertex's local position.
-			C->SetCustomPrimitiveDataVector3(0, Stellar::WrapPosition(Terrain->Octree.Min(K)));
-			C->SetMaterial(0, TerrainMaterial);
-			C->SetVisibility(true);
-			B.Component = C;
-			B.Triangles = Data.Triangles.Num() / 3;
-			Triangles += B.Triangles;
-		}
-		Built.Add(K, B);
+		FBuilt& B = Pair.Value;
+		if (B.Component != nullptr)
+			B.Component->SetMeshSectionVisible(0, true);
+		Triangles += B.Triangles;
+		Built.Add(Pair.Key, B);
 	}
+	Staged.Reset();
+	StagedComponents.Reset();
+
 	// Nodes whose mask and edits did not change keep their mesh; record the version anyway.
 	for (const TPair<FNodeKey, uint32>& Pair : Result.Versions)
 		if (FBuilt* B = Built.Find(Pair.Key))
@@ -269,10 +260,69 @@ void APlanetTerrainActor::Apply(FJobResult& Result)
 	AppliedEditVersion = Result.EditVersion;
 }
 
+void APlanetTerrainActor::StageUploads(bool bUnlimited)
+{
+	const double Deadline = FPlatformTime::Seconds() + 0.002;
+	int32 Uploaded = 0;
+	while (Pending.IsValid() && UploadAt < UploadKeys.Num())
+	{
+		const FNodeKey K = UploadKeys[UploadAt++];
+		FBuilt B;
+		B.Mask = Pending->Masks[K];
+		B.EditVersion = Pending->Versions[K];
+		TSharedPtr<FNodeMeshData>& Mesh = Pending->Meshes[K];
+		if (Mesh.IsValid())
+		{
+			FNodeMeshData& Data = *Mesh;
+			UProceduralMeshComponent* C = AcquireComponent();
+			C->SetVisibility(true);
+			C->SetRelativeLocation(Terrain->Octree.Min(K) * UU);
+			C->CreateMeshSection(0, Data.Vertices, Data.Triangles, Data.Normals, TArray<FVector2D>(), Data.Colors, TArray<FProcMeshTangent>(), false);
+			// Keep the primitive registered/visible so resources are uploaded during staging.
+			// Section visibility switches the cut without rebuilding thousands of render proxies.
+			C->SetMeshSectionVisible(0, false);
+			C->SetCustomPrimitiveDataVector3(0, Stellar::WrapPosition(Terrain->Octree.Min(K)));
+   const FVector3d NodeMin=Terrain->Octree.Min(K);
+   C->SetCustomPrimitiveDataFloat(3,float(FMath::Fmod(NodeMin.Length()-RadiusMeters,64.0)));
+   C->SetCustomPrimitiveDataVector3(4,FVector(NodeMin.GetSafeNormal()));
+			C->SetMaterial(0, TerrainMaterial);
+			B.Component = C;
+			B.Triangles = Data.Triangles.Num() / 3;
+			StagedComponents.Add(C);
+			Mesh.Reset(); // release worker buffers as soon as the component owns its copy
+		}
+		Staged.Add(K, B);
+		++Uploaded;
+		if (!bUnlimited && (Uploaded >= 32 || FPlatformTime::Seconds() >= Deadline))
+			return;
+	}
+	if (Pending.IsValid() && UploadAt == UploadKeys.Num())
+	{
+		Apply(*Pending);
+		Pending.Reset();
+		UploadKeys.Reset();
+	}
+}
+
+void APlanetTerrainActor::DrainReleased()
+{
+	const double Deadline = FPlatformTime::Seconds() + 0.001;
+	while (Released.Num() > 0)
+	{
+		UProceduralMeshComponent* C = Released.Pop();
+		C->ClearAllMeshSections();
+		Pool.Add(C);
+		if (FPlatformTime::Seconds() >= Deadline)
+			break;
+	}
+}
+
 UProceduralMeshComponent* APlanetTerrainActor::AcquireComponent()
 {
 	if (Pool.Num() > 0)
 		return Pool.Pop();
+	if (Released.Num() > 0)
+		return Released.Pop();
 	UProceduralMeshComponent* C = NewObject<UProceduralMeshComponent>(this, NAME_None, RF_Transient);
 	C->SetupAttachment(Root);
 	C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
@@ -285,26 +335,36 @@ UProceduralMeshComponent* APlanetTerrainActor::AcquireComponent()
 
 void APlanetTerrainActor::ReleaseComponent(UProceduralMeshComponent* Component)
 {
-	Component->ClearAllMeshSections();
-	Component->SetVisibility(false);
-	Pool.Add(Component);
+	Component->SetMeshSectionVisible(0, false);
+	Released.Add(Component);
+}
+
+void APlanetTerrainActor::FlushEdits()
+{
+	if (!EditJob.IsValid())
+		return;
+	FEditJobResult R = EditJob.Get();
+	EditJob.Reset();
+	Edits = R.Edits.ToSharedRef();
+	TFunction<void(const FEditResult&)> Done = MoveTemp(EditDone);
+	EditDone.Reset();
+	if (Done)
+		Done(R.Result);
+	OnEdited.Broadcast(R.Result);
 }
 
 void APlanetTerrainActor::WaitForJobs()
 {
+	FlushEdits();
 	if (Job.IsValid())
 	{
-		Job.Wait();
-		FJobResult Result = Job.Get();
+		Pending = MakeUnique<FJobResult>(Job.Get());
 		Job.Reset();
-		Apply(Result);
+		Pending->Meshes.GetKeys(UploadKeys);
+		UploadAt = 0;
 	}
-	if (EditJob.IsValid())
-	{
-		EditJob.Wait();
-		EditJob.Reset();
-		EditDone.Reset();
-	}
+	if (Pending.IsValid())
+		StageUploads(true);
 }
 
 void APlanetTerrainActor::EndPlay(const EEndPlayReason::Type Reason)

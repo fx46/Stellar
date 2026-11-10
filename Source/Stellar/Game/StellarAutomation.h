@@ -12,8 +12,8 @@ class AStellarWorld;
  *
  * -shots=<folder>  the visual gate: the same compositions every run - eye height and looking
  *                  back, a landmark, 150 m / 2 km / 30 km up, the test site from the planning
- *                  view, the ramp, the cavern by lamplight, both deposits, the spring's channel and
- *                  basin, and the aquifer breach - written as PNGs, then quits.
+ *                  view, the ramp, the cavern by lamplight and both deposits - written as PNGs,
+ *                  then quits.
  * -trial=<folder>  the technical gate: fast travel to stops out to the far side of the planet; at
  *                  each, streaming latency, edit latency, footing, precision, resident nodes and
  *                  memory, frame percentiles and a screenshot; revisits after leaving render range;
@@ -24,29 +24,39 @@ class STELLAR_API AStellarAutomation : public AActor
 {
 	GENERATED_BODY()
 
-public:
+  public:
 	AStellarAutomation();
 
 	/** Spawns the automation if the command line asks for it. */
-	static void StartIfRequested(UWorld* World);
+	static void StartIfRequested(UWorld *World);
 
 	virtual void Tick(float DeltaSeconds) override;
 
-private:
+  private:
 	using FStep = TFunction<bool(double Dt)>;
 
 	void BuildShots();
+	void BuildVisualBench();
+	void WriteVisualBench();
 	void BuildTrial();
 	/** Steps that wait until the terrain (and edits) are idle for a while. */
-	FStep WaitIdle(double MinSeconds, double* OutWaited = nullptr);
-	FStep Shot(const FString& Name);
+	FStep WaitIdle(double MinSeconds, double *OutWaited = nullptr);
+	FStep Shot(const FString &Name);
 	FStep Do(TFunction<void()> Fn);
 	void Finish();
 
-	AAstronautPawn* Pawn() const;
+	AAstronautPawn *Pawn() const;
 
 	FString Folder;
 	bool bTrial = false;
+	bool bVisualBench = false;
+	struct FVisualSample
+	{
+		FString Name;
+		TArray<float> Wall, GPU;
+	};
+	TArray<FVisualSample> VisualSamples;
+	int32 VisualAt = INDEX_NONE;
 	TArray<FStep> Steps;
 	int32 At = 0;
 	double StepTime = 0;
@@ -67,7 +77,7 @@ private:
 		double Triangles = 0;
 		int32 Bricks = 0;
 		double MemoryMB = 0;
-		double P50 = 0, P95 = 0, P99 = 0;
+		double P50 = 0, P95 = 0, P99 = 0, MaxFrame = 0;
 		bool bGrounded = false;
 		double FootingError = 0;
 		double SplitErrorMm = 0;
@@ -78,14 +88,17 @@ private:
 	};
 	TArray<FStop> Stops;
 	TArray<float> Frames;
+	TArray<float> AllFrames;
+	TArray<FString> FrameRows;
+	FString Phase = TEXT("startup");
+	double LastFrameTime = 0;
 	bool bRecordFrames = false;
 	double StartupSeconds = 0;
 	double MaxNodes = 0, MaxTriangles = 0;
 	TArray<FString> Checks;
 	bool bAllPass = true;
 	int32 SavedStructures = 0;
-	double SavedWater = 0;
 
-	void Check(bool bOk, const FString& What);
+	void Check(bool bOk, const FString &What);
 	void WriteReport();
 };

@@ -8,6 +8,30 @@
 #include "Serialization/Archive.h"
 
 using Stellar::UU;
+namespace
+{
+	void Boxes(EStructureType Type, TFunctionRef<void(FVector3d, FVector3d)> Visit)
+	{
+		if (Type == EStructureType::FoundationPad)
+			Visit(FVector3d(0, 0, -0.4), FVector3d(4, 4, 1));
+		else if (Type == EStructureType::Depot)
+		{
+			Visit(FVector3d(0, 0, -0.2), FVector3d(3.2, 3.2, 0.5));
+			Visit(FVector3d(0, 0, 2.3), FVector3d(3, 3, 2.1));
+		}
+		else if (Type == EStructureType::Beacon)
+		{
+			Visit(FVector3d(0, 0, 0.1), FVector3d(0.5, 0.5, 0.3));
+			Visit(FVector3d(0, 0, 3.2), FVector3d(0.09, 0.09, 3));
+			Visit(FVector3d(0, 0, 6.35), FVector3d(0.15));
+		}
+	}
+	FVector3d Local(const FStructure& S, const FVector3d& P)
+	{
+		const FVector3d Q = P - S.Position;
+		return FVector3d(Q.Dot(S.Forward), Q.Dot(S.Up.Cross(S.Forward)), Q.Dot(S.Up));
+	}
+} // namespace
 
 // ---- engine-free set ----
 
@@ -37,6 +61,8 @@ uint32 FStructureSet::Add(EStructureType Type, const FVector3d& Position, const 
 {
 	FStructure S;
 	S.Id = NextId++;
+	if (Type == EStructureType::Beacon)
+		S.Name = FString::Printf(TEXT("Survey %u"), S.Id);
 	S.Type = Type;
 	S.BodyId = BodyId;
 	S.Position = Position;
@@ -70,30 +96,179 @@ const FStructure* FStructureSet::At(const FVector3d& P, double Margin) const
 	return nullptr;
 }
 
+bool FStructureSet::RenameBeacon(uint32 Id, const FString& Name)
+{
+	FStructure* S = Items.FindByPredicate([Id](const FStructure& Item) { return Item.Id == Id; });
+	FString Clean = Name.TrimStartAndEnd().Left(64);
+	for (TCHAR& C : Clean)
+		if (C < 32)
+			C = TEXT(' ');
+	if (S == nullptr || S->Type != EStructureType::Beacon || Clean.IsEmpty())
+		return false;
+	S->Name = Clean;
+	return true;
+}
+
+double FStructureSet::Distance(const FVector3d& P, double Limit) const
+{
+	double Best = Limit;
+	for (const FStructure& S : Items)
+	{
+		if (FVector3d::Dist(P, S.Position) > FMath::Max(0.0, Best) + 12)
+			continue;
+		const FVector3d L = Local(S, P);
+		Boxes(S.Type,
+			  [&](FVector3d C, FVector3d H)
+			  {
+				  const FVector3d Q = (L - C).GetAbs() - H;
+				  const FVector3d Outside(FMath::Max(0.0, Q.X), FMath::Max(0.0, Q.Y), FMath::Max(0.0, Q.Z));
+				  Best = FMath::Min(Best, Outside.Length() + FMath::Min(0.0, FMath::Max3(Q.X, Q.Y, Q.Z)));
+			  });
+	}
+	return Best;
+}
+
+bool FStructureSet::Trace(const FVector3d& From, const FVector3d& Dir, double Reach, FVector3d& Hit) const
+{
+	double Best = Reach;
+	bool bHit = false;
+	for (const FStructure& S : Items)
+	{
+		const FVector3d O = Local(S, From);
+		const FVector3d D(Dir.Dot(S.Forward), Dir.Dot(S.Up.Cross(S.Forward)), Dir.Dot(S.Up));
+		Boxes(S.Type,
+			  [&](FVector3d C, FVector3d H)
+			  {
+				  double Lo = 0, Hi = Best;
+				  for (int32 A = 0; A < 3; ++A)
+				  {
+					  if (FMath::Abs(D[A]) < 1e-12)
+					  {
+						  if (FMath::Abs(O[A] - C[A]) > H[A])
+							  return;
+					  }
+					  else
+					  {
+						  double T0 = (C[A] - H[A] - O[A]) / D[A], T1 = (C[A] + H[A] - O[A]) / D[A];
+						  if (T0 > T1)
+							  Swap(T0, T1);
+						  Lo = FMath::Max(Lo, T0);
+						  Hi = FMath::Min(Hi, T1);
+						  if (Lo > Hi)
+							  return;
+					  }
+				  }
+				  Best = Lo;
+				  bHit = true;
+			  });
+	}
+	if (bHit)
+		Hit = From + Dir * Best;
+	return bHit;
+}
+
 bool FStructureSet::Overlaps(EStructureType Type, const FVector3d& Position, const FVector3d& Forward) const
 {
-	// Footprints as circles around their corners: conservative and cheap.
-	const double R = HalfSize(Type).Size2D();
+	// SAT on the four footprint axes. Touching edges are allowed for tiled foundations.
+	const FVector3d Up = Position.GetSafeNormal(), Side = Up.Cross(Forward).GetSafeNormal(), Half = HalfSize(Type);
 	for (const FStructure& S : Items)
-		if (FVector3d::Dist(S.Position, Position) < R + HalfSize(S.Type).Size2D() * 0.9)
+	{
+		const FVector3d H = HalfSize(S.Type), OtherSide = S.Up.Cross(S.Forward), Delta = S.Position - Position;
+		double MinA = 1e30, MaxA = -1e30, MinB = 1e30, MaxB = -1e30;
+		Boxes(Type,
+			  [&](FVector3d C, FVector3d B)
+			  {
+				  MinA = FMath::Min(MinA, C.Z - B.Z);
+				  MaxA = FMath::Max(MaxA, C.Z + B.Z);
+			  });
+		Boxes(S.Type,
+			  [&](FVector3d C, FVector3d B)
+			  {
+				  MinB = FMath::Min(MinB, C.Z - B.Z);
+				  MaxB = FMath::Max(MaxB, C.Z + B.Z);
+			  });
+		const double Height = Delta.Dot(Up);
+		if (MaxA <= Height + MinB + 0.02 || Height + MaxB <= MinA + 0.02)
+			continue;
+		bool bSeparated = false;
+		const FVector3d Axes[] = {Forward, Side, S.Forward, OtherSide};
+		for (const FVector3d& Axis : Axes)
+		{
+			const double A = Half.X * FMath::Abs(Forward.Dot(Axis)) + Half.Y * FMath::Abs(Side.Dot(Axis));
+			const double B = H.X * FMath::Abs(S.Forward.Dot(Axis)) + H.Y * FMath::Abs(OtherSide.Dot(Axis));
+			if (FMath::Abs(Delta.Dot(Axis)) >= A + B - 0.02)
+			{
+				bSeparated = true;
+				break;
+			}
+		}
+		if (!bSeparated)
 			return true;
+	}
 	return false;
 }
 
 void FStructureSet::Serialize(FArchive& Ar)
 {
-	int32 Version = 1;
-	Ar << Version;
-	Ar << NextId;
+	int32 Version = 2;
+	Ar << Version << NextId;
 	int32 Num = Items.Num();
 	Ar << Num;
 	if (Ar.IsLoading())
-		Items.SetNum(FMath::Clamp(Num, 0, 100000));
+	{
+		if (Ar.IsError() || Version < 1 || Version > 2 || NextId == 0 || Num < 0 || Num > 100000 || int64(Num) * 81 > Ar.TotalSize() - Ar.Tell())
+		{
+			Ar.SetError();
+			return;
+		}
+		Items.SetNum(Num);
+	}
+	TSet<uint32> Ids;
 	for (FStructure& S : Items)
 	{
 		uint8 Type = uint8(S.Type);
 		Ar << S.Id << Type << S.BodyId << S.Position << S.Up << S.Forward;
-		S.Type = EStructureType(FMath::Min<uint8>(Type, uint8(EStructureType::Count) - 1));
+		S.Type = EStructureType(Type);
+		if (Version >= 2)
+		{
+			int32 Length = S.Name.Len();
+			Ar << Length;
+			if (Ar.IsLoading() && (Ar.IsError() || Length < 0 || Length > 64 || int64(Length) * 2 > Ar.TotalSize() - Ar.Tell()))
+			{
+				Ar.SetError();
+				return;
+			}
+			if (Ar.IsLoading())
+				S.Name.Reset();
+			for (int32 I = 0; I < Length; ++I)
+			{
+				uint16 C = Ar.IsLoading() ? 0 : uint16(S.Name[I]);
+				Ar << C;
+				if (Ar.IsLoading())
+				{
+					if (C < 32)
+					{
+						Ar.SetError();
+						return;
+					}
+					S.Name.AppendChar(TCHAR(C));
+				}
+			}
+		}
+		else if (S.Type == EStructureType::Beacon)
+			S.Name = FString::Printf(TEXT("Survey %u"), S.Id);
+		if (Ar.IsLoading())
+		{
+			if (Ar.IsError() || S.Id == 0 || S.Id >= NextId || Ids.Contains(S.Id) || Type >= uint8(EStructureType::Count) || S.BodyId != 0 ||
+				S.Position.ContainsNaN() || S.Position.Length() > 1e12 || S.Up.ContainsNaN() || S.Forward.ContainsNaN() ||
+				!FMath::IsNearlyEqual(S.Up.SizeSquared(), 1.0, 1e-5) || !FMath::IsNearlyEqual(S.Forward.SizeSquared(), 1.0, 1e-5) ||
+				FMath::Abs(S.Up.Dot(S.Forward)) > 1e-5)
+			{
+				Ar.SetError();
+				return;
+			}
+			Ids.Add(S.Id);
+		}
 	}
 }
 
@@ -111,7 +286,8 @@ void AStructuresActor::Setup(AStellarWorld* InWorld, APlanetTerrainActor* InTerr
 {
 	Planet = InWorld;
 	Terrain = InTerrain;
-	Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	Cube = LoadObject<UStaticMesh>(nullptr,TEXT("/Game/Visual/Meshes/SM_BevelBox.SM_BevelBox"));
+ if (!Cube) Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
 	auto Lin = [](uint8 R, uint8 G, uint8 B) { return FLinearColor::FromSRGBColor(FColor(R, G, B)); };
 	// Brutalist kit: restrained concrete, one yellow safety accent, small lights.
 	Concrete = Planet->SolidMaterial(Lin(150, 147, 140), 0.92f);
@@ -181,11 +357,13 @@ void AStructuresActor::PlaceComponent(USceneComponent* C, const FVector3d& Posit
 	C->SetWorldLocationAndRotation(Terrain->PlanetToWorld(Position), Frame);
 }
 
-FPlacementCheck AStructuresActor::Check(EStructureType Type, const FVector3d& Point, const FVector3d& Forward) const
+FPlacementCheck AStructuresActor::Check(EStructureType Type, const FVector3d& Point, const FVector3d& Forward, bool bSnap) const
 {
 	FPlacementCheck R;
 	const FPlanetTerrain& T = Terrain->GetTerrain();
 	const FTerrainEdits* Edits = Terrain->GetEdits();
+	auto Density = [&](const FVector3d& P)
+	{ return Type == EStructureType::FoundationPad ? T.Density(P, Edits) : Set.Distance(P, T.Density(P, Edits)); };
 	R.Up = Point.GetSafeNormal();
 	R.Forward = (Forward - R.Up * Forward.Dot(R.Up)).GetSafeNormal();
 	const FVector3d Side = R.Up.Cross(R.Forward);
@@ -198,23 +376,55 @@ FPlacementCheck AStructuresActor::Check(EStructureType Type, const FVector3d& Po
 			const FVector3d Column = Point + R.Forward * (I * Half.X) + Side * (J * Half.Y);
 			// Rise through open air only (a cave's roof must not count as the ground), then trace down.
 			double Rise = 0;
-			while (Rise < 12.0 && T.Density(Column + R.Up * (Rise + 0.5), Edits) > 0)
+			while (Rise < 12.0 && Density(Column + R.Up * Rise) < 0)
+				Rise += 0.25;
+			while (Rise < 12.0 && Density(Column + R.Up * (Rise + 0.5)) > 0)
 				Rise += 0.5;
 			FVector3d Hit;
-			if (!T.Trace(Column + R.Up * Rise, -R.Up, Rise + 18.0, Edits, Hit))
+			const FVector3d From = Column + R.Up * Rise;
+			bool bGround = T.Trace(From, -R.Up, Rise + 18.0, Edits, Hit);
+			FVector3d StructureHit;
+			if (Type != EStructureType::FoundationPad && Set.Trace(From, -R.Up, bGround ? FVector3d::Dist(From, Hit) : Rise + 18.0, StructureHit))
+			{
+				Hit = StructureHit;
+				bGround = true;
+			}
+			if (!bGround)
 			{
 				R.Reason = TEXT("no ground under the footprint");
 				return R;
 			}
+
 			const double H = (Hit - Point).Dot(R.Up);
 			Highest = FMath::Max(Highest, H);
 			Lowest = FMath::Min(Lowest, H);
 		}
 	R.Position = Point + R.Up * Highest;
 	const double Uneven = Highest - Lowest;
+	if (bSnap && Type == EStructureType::FoundationPad)
+	{
+		const FStructure* Anchor = nullptr;
+		double Nearest = 32;
+		for (const FStructure& S : Set.All())
+			if (S.Type == EStructureType::FoundationPad && FVector3d::Dist(S.Position, Point) < Nearest)
+			{
+				Anchor = &S;
+				Nearest = FVector3d::Dist(S.Position, Point);
+			}
+		if (Anchor)
+		{
+			const double Height = (Anchor->Position - Point).Dot(R.Up);
+			if (Highest > Height + 0.5 || Lowest < Height - 1.4)
+			{
+				R.Reason = TEXT("grade the ground to the neighbouring foundation height");
+				return R;
+			}
+			R.Position = Point + R.Up * Height;
+		}
+	}
 	if (Type != EStructureType::Beacon && Uneven > 1.2)
 		R.Reason = FString::Printf(TEXT("ground uneven by %.1f m - grade it first (Ctrl+RMB)"), Uneven);
-	else if (Set.Overlaps(Type, R.Position, R.Forward))
+	else if (Set.Overlaps(Type, R.Position + R.Up * (Type == EStructureType::Depot ? 0.7 : 0.0), R.Forward))
 		R.Reason = TEXT("overlaps another structure");
 	else
 	{
@@ -228,9 +438,10 @@ uint32 AStructuresActor::Place(const FPlacementCheck& Where, EStructureType Type
 {
 	if (!Where.bValid)
 		return 0;
-	const uint32 Id = Set.Add(Type, Where.Position, Where.Up, Where.Forward);
+	const FVector3d Position = Where.Position + Where.Up * (Type == EStructureType::Depot ? 0.7 : 0.0);
+	const uint32 Id = Set.Add(Type, Position, Where.Up, Where.Forward);
 	USceneComponent* C = Build(Type, nullptr);
-	PlaceComponent(C, Where.Position, Where.Up, Where.Forward);
+	PlaceComponent(C, Position, Where.Up, Where.Forward);
 	Visuals.Add(Id, C);
 	return Id;
 }
@@ -287,7 +498,7 @@ void AStructuresActor::ShowPreview(EStructureType Type, const FPlacementCheck& W
 		const bool bShow = I / 2 == int32(Type) && (I % 2 == 0) == Where.bValid;
 		Previews[I]->SetVisibility(bShow, true);
 		if (bShow)
-			PlaceComponent(Previews[I], Where.Position, Where.Up, Where.Forward);
+			PlaceComponent(Previews[I], Where.Position + Where.Up * (Type == EStructureType::Depot ? 0.7 : 0.0), Where.Up, Where.Forward);
 	}
 }
 
@@ -316,4 +527,28 @@ void AStructuresActor::Highlight(uint32 Id)
 	Selection = Build(S->Type, Selected);
 	Selection->SetRelativeScale3D(FVector(1.04));
 	PlaceComponent(Selection, S->Position, S->Up, S->Forward);
+}
+
+FVector3d AStructuresActor::Snap(EStructureType Type, const FVector3d& Point, FVector3d& Forward) const
+{
+	const FStructure* Anchor = nullptr;
+	double Nearest = 32.0;
+	for (const FStructure& S : Set.All())
+		if (S.Type == EStructureType::FoundationPad && FVector3d::Dist(S.Position, Point) < Nearest)
+		{
+			Anchor = &S;
+			Nearest = FVector3d::Dist(S.Position, Point);
+		}
+	const FVector3d Up = Anchor ? Anchor->Up : Point.GetSafeNormal();
+	FVector3d X = Anchor ? Anchor->Forward : (Planet->SiteForward - Up * Planet->SiteForward.Dot(Up)).GetSafeNormal();
+	if (X.IsNearlyZero())
+		X = Up.Cross(FVector3d(0, 1, 0)).GetSafeNormal();
+	const FVector3d Y = Up.Cross(X), Origin = Anchor ? Anchor->Position : Planet->SiteSurface, Q = Point - Origin;
+	const double Grid = Type == EStructureType::FoundationPad ? 8.0 : 1.0;
+	const FVector3d P =
+		Point + X * (FMath::RoundToDouble(Q.Dot(X) / Grid) * Grid - Q.Dot(X)) + Y * (FMath::RoundToDouble(Q.Dot(Y) / Grid) * Grid - Q.Dot(Y));
+	const double Step = UE_DOUBLE_PI / 12;
+	const double A = FMath::RoundToDouble(FMath::Atan2(Forward.Dot(Y), Forward.Dot(X)) / Step) * Step;
+	Forward = (X * FMath::Cos(A) + Y * FMath::Sin(A)).GetSafeNormal();
+	return P;
 }

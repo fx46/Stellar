@@ -31,7 +31,8 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnTerrainEdited, const FEditResult&);
  *
  * Meshing happens off the game thread: a job selects the octree cut for the camera, meshes only
  * the nodes that are new, whose coarser neighbours changed or that an edit reached, and the game
- * thread swaps the whole cut in one frame (no holes while it updates). Edits run off the game
+ * thread stages uploads under a frame budget, then switches section visibility for the whole cut
+ * in one frame (no holes while it updates). Edits run off the game
  * thread too, one at a time; a finished edit triggers a remesh of the nodes it reached.
  */
 UCLASS()
@@ -63,7 +64,9 @@ public:
 	/** Builds the terrain (field, octree, empty edits). Called once before use. */
 	void Initialize();
 
-	bool IsInitialized() const { return Terrain.IsValid(); }
+	TSharedRef<const FPlanetTerrain> GetTerrainSnapshot() const { return Terrain.ToSharedRef(); }
+
+ bool IsInitialized() const { return Terrain.IsValid(); }
 	const FPlanetTerrain& GetTerrain() const { return *Terrain; }
 	/** For setup only (deposits), before any meshing job runs. */
 	FPlanetTerrain& MutableTerrain() { return *Terrain; }
@@ -85,11 +88,13 @@ public:
 	/** Start an edit unless one is still being computed. OnDone runs on the game thread. */
 	bool RequestEdit(const FEditOp& Op, TFunction<void(const FEditResult&)> OnDone);
 	bool IsEditPending() const { return EditJob.IsValid(); }
+	/** Commit a pending edit and its callback, without waiting for rendering. */
+	void FlushEdits();
 
 	/** Apply edits immediately on the game thread (scenario setup). Waits for running jobs. */
 	FEditResult ApplyNow(TConstArrayView<FEditOp> Ops);
 
-	/** Every applied edit, after the terrain changed (fluids, structures listen). */
+	/** Every applied edit, after the terrain changed (the rock scatter listens). */
 	FOnTerrainEdited OnEdited;
 
 	/** Replace the edits (loading a save). Remeshes whatever they reach. */
@@ -100,13 +105,15 @@ public:
 
 	// ---- diagnostics ----
 	int32 NumNodes() const { return Built.Num(); }
+	int32 NumResidentComponents() const { return GetComponents().Num(); }
+	int32 NumPooledComponents() const { return Pool.Num() + Released.Num(); }
 	int64 NumTriangles() const { return Triangles; }
 	double LastSelectMs() const { return SelectMs; }
 	double LastMeshMs() const { return MeshMs; }
 	int32 LastMeshedNodes() const { return MeshedNodes; }
-	bool IsJobRunning() const { return Job.IsValid(); }
+	bool IsJobRunning() const { return Job.IsValid() || Pending.IsValid(); }
 	/** No job running, no edit pending, and the newest edits meshed. */
-	bool IsUpToDate() const { return !Job.IsValid() && !EditJob.IsValid() && AppliedEditVersion == Edits->GetVersion(); }
+	bool IsUpToDate() const { return !Job.IsValid() && !Pending.IsValid() && !EditJob.IsValid() && AppliedEditVersion == Edits->GetVersion(); }
 
 	virtual void Tick(float DeltaSeconds) override;
 	virtual bool ShouldTickIfViewportsOnly() const override { return true; }
@@ -141,6 +148,8 @@ private:
 	static FJobResult RunJob(TSharedRef<FPlanetTerrain> Terrain, TSharedRef<const FTerrainEdits> Edits, FVector3d Camera,
 		TMap<FNodeKey, TPair<int32, uint32>> Built);
 	void Apply(FJobResult& Result);
+	void StageUploads(bool bUnlimited = false);
+	void DrainReleased();
 	UProceduralMeshComponent* AcquireComponent();
 	void ReleaseComponent(UProceduralMeshComponent* Component);
 	bool CameraPlanet(FVector3d& Out) const;
@@ -155,7 +164,15 @@ private:
 	TSharedPtr<FPlanetTerrain> Terrain;
 	TSharedRef<const FTerrainEdits> Edits = MakeShared<FTerrainEdits>(0.25);
 
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UProceduralMeshComponent>> StagedComponents;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UProceduralMeshComponent>> Released;
 	TMap<FNodeKey, FBuilt> Built;
+	TMap<FNodeKey, FBuilt> Staged;
+	TUniquePtr<FJobResult> Pending;
+	TArray<FNodeKey> UploadKeys;
+	int32 UploadAt = 0;
 	TFuture<FJobResult> Job;
 	TFuture<FEditJobResult> EditJob;
 	TFunction<void(const FEditResult&)> EditDone;

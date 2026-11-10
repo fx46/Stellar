@@ -7,7 +7,6 @@
 
 class APlanetTerrainActor;
 class AStructuresActor;
-class AFluidActor;
 class ARockScatter;
 class UPostProcessComponent;
 class UVolumetricCloudComponent;
@@ -32,28 +31,42 @@ class STELLAR_API AStellarWorld : public AActor
 {
 	GENERATED_BODY()
 
-public:
+  public:
 	AStellarWorld();
 
 	/** Finds the world's instance, spawning and building it if needed. */
-	static AStellarWorld* Get(UWorld* World);
+	static AStellarWorld *Get(UWorld *World);
 
 	void EnsureBuilt();
 
-	APlanetTerrainActor* GetTerrain() const { return Terrain; }
-	AStructuresActor* GetStructures() const { return Structures; }
-	AFluidActor* GetFluids() const { return Fluids; }
-	ARockScatter* GetRocks() const { return Rocks; }
+	APlanetTerrainActor *GetTerrain() const
+	{
+		return Terrain;
+	}
+	AStructuresActor *GetStructures() const
+	{
+		return Structures;
+	}
+	ARockScatter *GetRocks() const
+	{
+		return Rocks;
+	}
 
 	/** The industrial test site (milestone 0b), laid out at startup unless -notestsite. */
-	const FTestSitePlan& GetTestSite() const { return TestSite; }
-	bool HasTestSite() const { return bTestSite; }
-	/** Lay the test site out on the current terrain (edits, deposits, structures, water). */
+	const FTestSitePlan &GetTestSite() const
+	{
+		return TestSite;
+	}
+	bool HasTestSite() const
+	{
+		return bTestSite;
+	}
+	/** Lay the test site out on the current terrain (edits, deposits, structures). */
 	void BuildTestSite();
 
 	/** A landmark (mesa or spire field) visible from the site, for views: its ground point and
 	 * kind; false if none is within 40 km. */
-	bool FindLandmark(FVector3d& OutPoint, FString& OutKind) const;
+	bool FindLandmark(FVector3d &OutPoint, FString &OutKind) const;
 
 	/** The start site (planet frame): its ground point, up and view direction. */
 	FVector3d SiteSurface = FVector3d::ZeroVector;
@@ -74,28 +87,37 @@ public:
 
 	/** Place the light: elevation above the site's horizon and azimuth from its view (degrees). */
 	void SetSun(double ElevationDeg, double AzimuthDeg);
-	double GetSunElevation() const { return SunElevationDeg; }
-	double GetSunAzimuth() const { return SunAzimuthDeg; }
+	double GetSunElevation() const
+	{
+		return SunElevationDeg;
+	}
+	double GetSunAzimuth() const
+	{
+		return SunAzimuthDeg;
+	}
 
 	/** A shared solid-colour material instance for stand-ins and gadgets. */
-	UMaterialInterface* SolidMaterial(const FLinearColor& Color, float Roughness, float Metallic = 0.f, float Emissive = 0.f);
+	UMaterialInterface *SolidMaterial(const FLinearColor &Color, float Roughness, float Metallic = 0.f, float Emissive = 0.f);
 
 	/** A translucent unlit colour, for placement previews and selection. */
-	UMaterialInterface* GhostMaterial(const FLinearColor& Color);
+	UMaterialInterface *GhostMaterial(const FLinearColor &Color);
 
 	/** The unlit, vertex-coloured material the tool cursor uses. */
-	UMaterialInterface* CursorMaterial() const { return Cursor; }
+	UMaterialInterface *CursorMaterial() const
+	{
+		return Cursor;
+	}
 
-	/** Water (translucent). */
-	UMaterialInterface* WaterMaterial() const { return Water; }
 
-protected:
+  protected:
 	virtual void BeginPlay() override;
+	virtual void Tick(float DeltaSeconds) override;
 
-private:
+  private:
 	void ChooseSite();
 	void PlaceStandIns();
-	USceneComponent* Group(double Forward, double Side, float YawDeg, double Sink = 0.05);
+	void AddDust(USceneComponent *Parent, double Scale);
+	USceneComponent *Group(double Forward, double Side, float YawDeg, double Sink = 0.05);
 
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<USceneComponent> Root;
@@ -118,8 +140,6 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<AStructuresActor> Structures;
 
-	UPROPERTY(Transient)
-	TObjectPtr<AFluidActor> Fluids;
 
 	UPROPERTY(Transient)
 	TObjectPtr<ARockScatter> Rocks;
@@ -127,8 +147,6 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInterface> Ghost;
 
-	UPROPERTY(Transient)
-	TObjectPtr<UMaterialInterface> Water;
 
 	UPROPERTY(Transient)
 	TObjectPtr<APlanetTerrainActor> Terrain;
@@ -152,6 +170,7 @@ private:
 	TObjectPtr<UStaticMesh> ConeMesh;
 
 	bool bBuilt = false;
+	bool bSkyDirty = true;
 	double SunElevationDeg = 17, SunAzimuthDeg = 65;
 	bool bTestSite = false;
 	FTestSitePlan TestSite;

@@ -10,7 +10,6 @@ Creates (overwriting):
                                    the mesher writes into UV0/UV1, and roughness from how bare the rock is
     /Game/Materials/M_Solid        Color / Roughness / Metallic / Emissive parameters for stand-ins and structures
     /Game/Materials/M_Ghost        translucent unlit Color: placement previews and selection
-    /Game/Materials/M_Water        translucent water for the fluid spike
     /Game/Materials/M_BrushCursor  unlit, vertex-coloured: the sculpt brush's contour
     /Game/Maps/Planet              an empty level: AStellarWorld builds the planet and sky at runtime
 """
@@ -140,24 +139,6 @@ def ghost_material():
     assets.save_asset(m.get_path_name())
 
 
-def water_material():
-    m = fresh("M_Water", "/Game/Materials", unreal.Material, unreal.MaterialFactoryNew())
-    m.set_editor_property("blend_mode", unreal.BlendMode.BLEND_TRANSLUCENT)
-    m.set_editor_property("translucency_lighting_mode", unreal.TranslucencyLightingMode.TLM_SURFACE_PER_PIXEL_LIGHTING)
-    color = expression(m, unreal.MaterialExpressionConstant3Vector, -600, 0)
-    color.set_editor_property("constant", unreal.LinearColor(0.06, 0.17, 0.2, 1))
-    MEL.connect_material_property(color, "", unreal.MaterialProperty.MP_BASE_COLOR)
-    MEL.connect_material_property(constant(m, 0.03, -600, 150), "", unreal.MaterialProperty.MP_ROUGHNESS)
-    MEL.connect_material_property(constant(m, 1.0, -600, 250), "", unreal.MaterialProperty.MP_SPECULAR)
-    MEL.connect_material_property(constant(m, 0.72, -600, 350), "", unreal.MaterialProperty.MP_OPACITY)
-    # A faint scatter of skylight, so a pond in shadow still reads as water, not a hole.
-    glow = expression(m, unreal.MaterialExpressionConstant3Vector, -600, 450)
-    glow.set_editor_property("constant", unreal.LinearColor(0.01, 0.03, 0.035, 1))
-    MEL.connect_material_property(glow, "", unreal.MaterialProperty.MP_EMISSIVE_COLOR)
-    MEL.recompile_material(m)
-    assets.save_asset(m.get_path_name())
-
-
 def cursor_material():
     m = fresh("M_BrushCursor", "/Game/Materials", unreal.Material, unreal.MaterialFactoryNew())
     m.set_editor_property("shading_model", unreal.MaterialShadingModel.MSM_UNLIT)
@@ -176,7 +157,6 @@ def planet_map():
 terrain_material()
 solid_material()
 ghost_material()
-water_material()
 cursor_material()
 planet_map()
 unreal.log("Stellar content built")

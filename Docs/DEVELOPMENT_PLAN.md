@@ -5,14 +5,26 @@ https://app.milanote.com/1Xngqm1geLoo8b?p=xxai85m7tti
 
 # Stellar development plan
 
-Date: 2026-10-31, revised 2026-11-01 against the "gam" Milanote moodboard. Planning
-document; no gameplay changes are included.
+Date: 2026-10-31, revised 2026-11-01 against the "gam" Milanote moodboard, and on
+2026-11-09 to drop terrain fluids and terrain undo (see "Scope change, 2026-11-09").
+Planning document; no gameplay changes are included.
 
 Priority update: establish the vastness of a planet before expanding factory and road
 systems. World scale is the first development milestone and an art-direction gate,
 not background work to postpone until logistics is complete. Decisions about terrain
-storage made in that milestone must also leave room for terrain-shaped fluids and
-layered geology, because the moodboard makes both central rather than late additions.
+storage made in that milestone must also leave room for layered geology, because the
+moodboard makes it central rather than a late addition.
+
+### Scope change, 2026-11-09
+
+Terrain fluids are out of scope. The 0c spike (a cellular water volume on the terrain's
+cells, recorded in [FLUID_SPIKE.md](FLUID_SPIKE.md)) worked and cost nothing at rest, but
+it coupled every terrain feature (edits, undo, save, load) to water state for no playable
+value yet, so the code, its save section, test-site features and tests were removed.
+Liquids that the factory needs (coolant, fuel) are contained cargo in pipes and tanks,
+not terrain state. Single-step terrain undo (Ctrl+Z) was removed at the same time: it is
+not a moodboard decision, and digging is meant to be committal. Saves written before the
+change still load; their water section is skipped.
 
 ## Direction agreed in the design conversation
 
@@ -42,8 +54,8 @@ requirement; where the plan previously disagreed, the milestone changes are note
 | 3D mining logistics: automated drilling machines carve tunnels, construct shafts and connect deposits | Excavation is something the factory does, not only a player tool; tunnels and shafts become network routes. | Automated excavation moves forward to milestone 3 (was milestone 5). |
 | Elaborate processing chains, physical transport layouts, programmable robots, digging through challenging geology | Rock varies in hardness, structure and content; geology shapes routes and tool choice. | Geology layers enter terrain authoring in milestone 0 and drive excavation in milestone 3. |
 | Satisfactory without belts: machines have wanted inputs; bots are modular, general and dynamic | Machines state demand; general-purpose bots and vehicles satisfy it through roads and depots. | Matches milestones 1–4 (local buffers, dispatch, assembled bots). |
-| Fluid mechanics: lava, underground gases, groundwater and pressure become engineering challenges | Fluids exist in the deformable world and react to excavation. | A terrain-coupled fluid spike runs in milestone 0c; fluids are built in milestone 6. |
-| Terrain-based machines: excavate a reservoir, sculpt a channel, build a giant underground heat exchanger | Shaped terrain is part of a machine's function, not only its foundation. | Milestone 6; the fluid spike must show a sculpted channel carrying flow. |
+| Fluid mechanics: lava, underground gases, groundwater and pressure become engineering challenges | Dropped 2026-11-09: no fluid state in the terrain. | The 0c spike was carried out, then removed (see the scope change above). Heat remains an engineering challenge in milestone 6; lava and gases may return as static hazards or deposits, not simulations. |
+| Terrain-based machines: excavate a reservoir, sculpt a channel, build a giant underground heat exchanger | Shaped terrain is part of a machine's function, not only its foundation. | Milestone 6, without water: a heat exchanger built into rock, whose capacity follows the excavated shape. Reservoirs and channels left with the fluids. |
 | Brutalist sci-fi megastructures | Late-game industry reads as monumental concrete-and-steel architecture. | Structure art family in milestone 5; the stellar engine (milestone 8) uses it at full scale. |
 | Goal: build a stellar engine around a star or black hole | A final, staged construction objective. | Milestone 8 (unchanged; setting still open). |
 
@@ -92,7 +104,7 @@ robots transforming bright landscapes. They fall into seven groups.
 | --- | --- | --- |
 | Heavy surface machines (1–3, 19) | Drill crawler, tracked yellow fortress, wheeled tanker, rusted walking factory; dust, smoke, a lone person for scale | Visible tool heads, structural frames, service panels, large wheels, tracks or legs; slow heavy motion; human/robot scale cues. Locomotion type is a visible engineering choice. |
 | Rock meets industry (4, 5, 8) | Support ring cut into a vegetated cliff; an unexplained geometric machine in a dark cave; a rover convoy in a bored tunnel | Preserve the meeting of irregular rock and manufactured rings, gantries, pipes and work lights. Bored tunnels are roads; convoys use them. |
-| Hopeful terraforming (6, 7) | Robots around a blue lake on a red plain, green plumes, a planet in the sky | Spacious terrain, warm daylight and repeated autonomous activity. Water shaped by terrain is part of the image. |
+| Hopeful terraforming (6, 7) | Robots around a blue lake on a red plain, green plumes, a planet in the sky | Spacious terrain, warm daylight and repeated autonomous activity. (The lake is not pursued: terrain water was dropped 2026-11-09.) |
 | Underground installations (11–14, 17, 18) | Reactor hall with a lit core; layered cutaway diagram; teal-lit cavern city; base diorama; robot arms over a cart line | A late-game machine is an inhabitable installation with access paths, cables and support. Layer transport, processing and power vertically; provide a section/underground view when this becomes playable. |
 | Stylised factory games (9, 10, 15, 16) | Saturated colour, clear modular silhouettes, lit paths and colour-coded flows | Gameplay-readability references only; the game is realistic (decided 2026-11-01). Take strong silhouettes and legible flow and status from them, mainly for the planning view, not their palette or rendering style. |
 | Brutalist megastructures (20–25) | Grey concrete masses, yellow industrial bands, hull-like forms with tiny windows and lights, enormous horizontal scale | Late-game structures read as monumental architecture: few large planes, repeated openings, restrained colour with one accent. This is the stellar engine's visual family. |
@@ -115,8 +127,8 @@ described on the moodboard; the last two cover moodboard pillars they do not sho
    construction materials toward a huge drilling machine.
 4. The planetary freight terminal: surface traffic feeding launch infrastructure, with
    orbital construction visible overhead.
-5. The terrain machine: a sculpted reservoir or channel feeding an underground heat
-   exchanger, with fluid visibly following the excavated shape.
+5. The terrain machine: a giant heat exchanger built into excavated rock, its shape
+   visibly part of how it works.
 6. The megastructure: a brutalist industrial mass at landscape scale, seen from a
    walking astronaut with a robot and a large machine for comparison.
 
@@ -159,11 +171,10 @@ These are proposals, not additional user decisions.
    a completed tunnel, shaft or ramp registers as a lane-graph edge, and spoil is freight.
    Player digging remains for bootstrap and fine work.
 10. Treat geology as data the terrain already carries: material layers with hardness,
-    ore content and (later) fluid content, generated from the same terrain definition.
+    and ore content, generated from the same terrain definition.
     Hardness and structure set drilling rate, tool wear and which machines can cut.
-11. Fluids follow the edited terrain. Pipes and tanks remain useful, but reservoirs,
-    channels and flooded cavities must emerge from excavated shapes. The milestone 0c
-    spike chooses the representation and fidelity.
+11. No terrain fluids (dropped 2026-11-09). Liquids the factory uses are contained cargo
+    moved in pipes and tanks; the terrain holds rock, ore and edits only.
 
 ## Milestones and completion gates
 
@@ -216,7 +227,7 @@ Work in this order:
    hierarchy or a near-voxel/far-surface representation with a small prototype before
    selecting the implementation. Any far surface must derive from the same terrain
    definition and hand off without seams or loss of excavations. Leave room in the
-   per-sample or per-chunk data for material and fluid fields (see 0c).
+   per-sample or per-chunk data for material fields.
 3. **Make terrain forms and geology work at several scales.** Author broad plains and
    basins, distant ridges/escarpments, traversable valleys, local outcrops and close
    surface detail independently. Add a first material-layer model (soil, hard rock,
@@ -281,7 +292,10 @@ No claim of planetary-scale performance is established until these trials pass.
 Gate: inspect and place a test structure from both views, switch back reliably, and
 save/reload the scenario. Fresh screenshots become the visual baseline.
 
-### 0c. Spike terrain-coupled fluids
+### 0c. Spike terrain-coupled fluids (done, then removed 2026-11-09)
+
+The spike below was completed (see [FLUID_SPIKE.md](FLUID_SPIKE.md)) and its code later
+removed with the decision to drop terrain fluids. The section is kept as the record.
 
 Fluids are a moodboard pillar and depend on the terrain representation chosen in
 milestone 0, so their representation is decided now and their gameplay built later.
@@ -397,7 +411,7 @@ Gate: in a fresh non-quick-mode session, the player builds a network that repeat
 produces research supplies and unlocks a useful expansion. Transport capacity matters
 as much as recipe capacity. A blueprint visibly extends the network using its output.
 
-Milestone 0 (with 0b and 0c) is the first standalone deliverable. Milestones 1–5 then
+Milestone 0 (with 0b) is the first standalone deliverable. Milestones 1–5 then
 form the first full industrial playable slice. Review whether road design, excavation,
 robot assembly and production are enjoyable together before expanding the resource catalog.
 
@@ -405,23 +419,20 @@ robot assembly and production are enjoyable together before expanding the resour
 
 - Add shafts, bridges, lifts and road/machine placement in caverns, with an underground
   planning/section view.
-- Introduce terrain fluids with the representation chosen in 0c, starting with
-  groundwater: excavation can breach aquifers and flood cuts, pumps and channels manage it.
-- Add terrain-based machines whose function depends on shaped terrain: a reservoir
-  sized by what was dug, a channel that routes flow, and a giant underground heat
-  exchanger built into rock. Validate the shape and report its capacity before it runs.
-- Introduce heat and cooling as the first environmental engineering challenge. Add
-  lava, gases and pressure individually, only when each creates useful routing,
-  processing or excavation decisions.
-- Keep pipes and tanks for transport between sites; they exchange with terrain fluid
-  at defined intakes and outlets.
+- Add terrain-based machines whose function depends on shaped terrain, starting with a
+  giant underground heat exchanger built into rock. Validate the shape and report its
+  capacity before it runs.
+- Introduce heat and cooling as the first environmental engineering challenge. Lava
+  and gases, if they return, are static hazards or deposits that shape routing and
+  excavation decisions, not simulated terrain fluids.
+- Pipes and tanks move contained liquids (coolant, fuel) between machines and sites.
 - Define support policy for built structures when excavation removes their terrain
   or creates a detached body. Test safe suspension/invalidation before structural collapse.
 - Develop the giant drill, reactor hall and underground cutaway compositions as functional builds.
 
 Gate: an underground outpost has a meaningful resource advantage and requires a
-working transport, fluid and heat solution. A terrain-shaped reservoir or exchanger does
-real work whose capacity follows its excavated shape. Excavation near foundations has
+working transport and heat solution. A terrain-shaped exchanger does real work whose
+capacity follows its excavated shape. Excavation near foundations has
 explicit outcomes and cannot silently detach the factory from its saved location.
 
 ### 7. Connect persistent planetary industries
@@ -431,7 +442,7 @@ explicit outcomes and cannot silently detach the factory from its saved location
 - Introduce two differentiated worlds with complementary production advantages and
   geology. Avoid requiring a complete duplicate starter factory on every destination.
 - Separate fixed-tick economic simulation from loaded visuals and local physics.
-  Distant factories continue production, storage, fluid systems and freight scheduling
+  Distant factories continue production, storage, pipe networks and freight scheduling
   with conserved resources. Define a bounded aggregate traffic model for unloaded sites
   and test it against an explicitly documented accuracy target; do not silently teleport freight.
 - Use stable world-local frames, streaming and precision-safe coordinates. Persist
@@ -469,7 +480,6 @@ Suggested responsibilities, not an instruction to build a framework up front:
 - Traffic controller: occupancy, reservations, signals and convoy clearance.
 - Logistics dispatcher: demand, offers, cargo ownership and transport assignments.
 - Excavation planner: cut plans, geology sampling, progress, spoil and resulting lane edges.
-- Terrain fluid simulation: fluid state over the terrain, settling, intakes and outlets.
 - Assembly model: socket graph, parts, capabilities and vehicle envelope.
 - World simulation: loaded and distant factories plus interplanetary journeys.
 
@@ -494,8 +504,8 @@ with adapters for the current ship rather than a wholesale rewrite.
 4. Author broad terrain forms, material layers, atmosphere and landmarks; validate
    traversal across tens of kilometres, close excavation, region eviction/revisit, save/load and
    coordinate precision.
-5. Run the terrain-coupled fluid spike (0c) against the chosen residency prototype;
-   fix the terrain storage format so it can carry material and fluid data.
+5. Fix the terrain storage format so it can carry material data. (The terrain-coupled
+   fluid spike, 0c, ran here and was later removed.)
 6. Review planetary vastness visually and against measured resource budgets. Complete
    this gate before expanding road, dispatch or production features.
 7. Author the industrial test site on that world; keep the existing shipboard tutorial
@@ -514,13 +524,13 @@ with adapters for the current ship rather than a wholesale rewrite.
 - Retain the full native suite and game build as the baseline; add targeted tests for
   inventory conservation, reservations/cancellation, route validity, loaded vehicle
   limits, socket validation, convoy tail clearance, cut-plan-to-lane registration,
-  fluid volume conservation and save migrations.
+  and save migrations.
 - Use the existing engine harness with scratch saves for placement, camera switching,
   terrain/body transforms, real driving, intersections, drilling and live restoration.
 - For each milestone, capture walking and planning views of the same functional site.
   Judge road readability, scale, activity and material/lighting coherence together.
 - Benchmark representative scenarios at 10, 50 and 200 vehicles, including congestion,
-  simultaneous mining, active drilling, settling fluid and save/load. These are proposed
+  simultaneous mining, active drilling and save/load. These are proposed
   test sizes, not demonstrated capacity. Establish target hardware and CPU/GPU/frame-time
   budgets in milestone 0.
 - Measure routing work, allocations, reservation cost and p95/p99 frame times. Avoid
@@ -530,6 +540,10 @@ with adapters for the current ship rather than a wholesale rewrite.
   reduced costs and mining bonuses can conceal transport and research balance problems.
 
 ## Open decisions
+
+Decided 2026-11-09:
+
+- No terrain fluids and no terrain undo (see "Scope change, 2026-11-09").
 
 Decided 2026-11-01:
 
@@ -550,7 +564,6 @@ Not blocking the first slice:
   off-road travel useful.
 - Exact socket vocabulary, internal chassis grid and eventual articulation fidelity.
 - Road pricing/support rules and how much engineering precision construction requires.
-- Fluid fidelity beyond the 0c spike: which of lava, gases and pressure earn a place.
 - Visibility versus simulation accuracy for distant traffic, including deadlock policy.
 - Target hardware and intended fleet size.
 - What the "SECOND SKIN" video on the moodboard is a reference for; it was not reviewed.

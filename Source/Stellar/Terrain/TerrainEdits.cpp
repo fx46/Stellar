@@ -428,6 +428,12 @@ void FTerrainEdits::Serialize(FArchive& Ar)
 	if (Ar.IsLoading())
 	{
 		Bricks.Reset();
+		if (Ar.IsError() || FileVersion < 1 || FileVersion > 2 || !FMath::IsFinite(Spacing) || Spacing <= 0 || Num < 0 || Num > 100000 ||
+			int64(Num) * int64(16 + sizeof(float) * FEditBrick::Count) > Ar.TotalSize() - Ar.Tell())
+		{
+			Ar.SetError();
+			return;
+		}
 		for (int32 I = 0; I < Num && !Ar.IsError(); I++)
 		{
 			FIntVector Key;
@@ -439,10 +445,23 @@ void FTerrainEdits::Serialize(FArchive& Ar)
 			uint8 Channels = ChannelDelta;
 			if (FileVersion >= 2)
 				Ar << Channels;
+			if (Ar.IsError() || Channels == 0 || (Channels & ~3) != 0 || Bricks.Contains(Key))
+			{
+				Ar.SetError();
+				return;
+			}
 			if (Channels & ChannelDelta)
 				Ar.Serialize(Brick->Delta, sizeof(Brick->Delta));
 			if (Channels & ChannelMaterial)
 				Ar.Serialize(Brick->Material, sizeof(Brick->Material));
+			if (Ar.IsError())
+				return;
+			for (int32 J = 0; J < FEditBrick::Count; ++J)
+				if (!FMath::IsFinite(Brick->Delta[J]) || Brick->Material[J] > uint8(EEditMaterial::Fill))
+				{
+					Ar.SetError();
+					return;
+				}
 			Bricks.Add(Key, Brick);
 		}
 	}
@@ -466,4 +485,19 @@ void FTerrainEdits::Serialize(FArchive& Ar)
 				Ar.Serialize(B.Material, sizeof(B.Material));
 		}
 	}
+}
+
+FBox3d FTerrainEdits::DifferenceBounds(const FTerrainEdits& Other) const
+{
+	FBox3d Bounds(ForceInit);
+	for (const auto& Pair : Bricks)
+	{
+		const TSharedRef<FEditBrick>* B = Other.Bricks.Find(Pair.Key);
+		if (B == nullptr || &B->Get() != &Pair.Value.Get())
+			Bounds += BrickBox(Pair.Key);
+	}
+	for (const auto& Pair : Other.Bricks)
+		if (!Bricks.Contains(Pair.Key))
+			Bounds += Other.BrickBox(Pair.Key);
+	return Bounds;
 }

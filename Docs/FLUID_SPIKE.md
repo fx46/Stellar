@@ -1,5 +1,10 @@
 # Milestone 0c: terrain-coupled fluid spike
 
+> **Removed 2026-11-09.** Terrain fluids were dropped from scope and this code (`FluidVolume`,
+> `FluidActor`, the test site's spring, basin and aquifer, the `FLUD` save section and the
+> `Stellar.Fluid.*` tests) was deleted; see the development plan's "Scope change, 2026-11-09".
+> This page is kept as the record of the spike and its measurements.
+
 The development plan asks for a time-boxed prototype that chooses how fluids live in the
 deformable world before their gameplay is built (milestone 6): compare at least two
 representations against the edited voxel terrain, show a basin that fills, a channel that

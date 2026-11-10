@@ -1,78 +1,90 @@
 #pragma once
-
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Async/Future.h"
+#include "InstanceDataTypes.h"
+#include "Terrain/PlanetTerrain.h"
 #include "RockScatter.generated.h"
-
 class APlanetTerrainActor;
-class UProceduralMeshComponent;
+class UInstancedStaticMeshComponent;
+class UStaticMesh;
 class UMaterialInterface;
 struct FEditResult;
-
-/**
- * Stones, rocks and boulders scattered on the ground around the camera (the moodboard's rubble,
- * images 9, 10 and 14): planet-frame tiles of 24 m within reach of the camera, each filled from a
- * hash of its key, so the same ground always has the same stones. A few lumpy rock shapes are
- * shared; each placement is turned, squashed and sunk into the ground, coloured from the terrain
- * around it, and drawn with the terrain material. Decoration only: the astronaut does not collide
- * with them. Kept off edited ground (cuts, the test site) and steep slopes; tiles an edit reaches
- * are placed again.
- */
+/** Deterministic, editable-ground-aware rock scattering using region-local Nanite instances. */
 UCLASS()
 class STELLAR_API ARockScatter : public AActor
 {
 	GENERATED_BODY()
-
-public:
+  public:
 	ARockScatter();
-
-	void Setup(APlanetTerrainActor* InTerrain, UMaterialInterface* InMaterial);
-
-	/** Tile size and how far from the camera tiles are kept (metres). */
+	void Setup(APlanetTerrainActor *InTerrain, UMaterialInterface *InMaterial);
 	static constexpr double TileSize = 24.0;
 	static constexpr double Reach = 150.0;
-
-	/** Keep rocks out of a circle (planet frame): the start site, machines, buildings. */
-	void AddClearing(const FVector3d& Centre, double Radius) { Clearings.Add(TPair<FVector3d, double>(Centre, Radius)); }
-
-	int32 NumTiles() const { return Tiles.Num(); }
-	int32 NumRocks() const { return Rocks; }
-
+	static constexpr double BatchSize = 256.0;
+	void AddClearing(const FVector3d &Centre, double Radius)
+	{
+		Clearings.Add({Centre, Radius});
+	}
+	int32 NumTiles() const
+	{
+		return Tiles.Num();
+	}
+	int32 NumRocks() const
+	{
+		return Rocks;
+	}
+	int32 NumBatches() const
+	{
+		return Batches.Num();
+	}
 	virtual void Tick(float DeltaSeconds) override;
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
-private:
-	struct FShape
+  private:
+	friend class FStellarRockInstances;
+	struct FInstance
 	{
-		TArray<FVector3f> Vertices;
-		TArray<FVector3f> Normals;
-		TArray<int32> Indices;
+		TObjectPtr<UInstancedStaticMeshComponent> Component;
+		FPrimitiveInstanceId Id;
 	};
-
-	void OnTerrainEdited(const FEditResult& Result);
-	void BuildTile(const FIntVector& Key, UProceduralMeshComponent* C, int32& OutRocks);
-	UProceduralMeshComponent* Acquire();
-
-	UPROPERTY(Transient)
-	TObjectPtr<APlanetTerrainActor> Terrain;
-	UPROPERTY(Transient)
-	TObjectPtr<UMaterialInterface> Material;
-	UPROPERTY(VisibleAnywhere)
-	TObjectPtr<USceneComponent> Root;
-	UPROPERTY(Transient)
-	TArray<TObjectPtr<UProceduralMeshComponent>> Pool;
-
 	struct FTile
 	{
-		TObjectPtr<UProceduralMeshComponent> Component;
-		int32 Rocks = 0;
+		TArray<FInstance> Instances;
 	};
+	struct FPlacement
+	{
+		FVector3d Position;
+		FQuat Rotation;
+		FVector Scale;
+		FLinearColor Color;
+		int32 Shape = 0;
+		bool bShadow = false;
+	};
+	struct FTileResult
+	{
+		FIntVector Key;
+		uint64 Epoch = 0;
+		TArray<FPlacement> Placements;
+	};
+	static FTileResult PlaceTile(const FIntVector &Key, uint64 Epoch, const FPlanetTerrain &Terrain, const FTerrainEdits *Edits,
+								 const TArray<TPair<FVector3d, double>> &Clearings);
+	void OnTerrainEdited(const FEditResult &Result);
+	void ReleaseTile(const FIntVector &Key);
+	void Apply(FTileResult &Result);
+	UInstancedStaticMeshComponent *Batch(const FIntVector &Region, int32 Shape, bool bShadow);
+	UPROPERTY(Transient) TObjectPtr<APlanetTerrainActor> Terrain;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInterface> Material;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<USceneComponent> Root;
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMesh>> Shapes;
+	UPROPERTY(Transient) TArray<TObjectPtr<UInstancedStaticMeshComponent>> AllBatches;
+	TMap<FIntVector, TObjectPtr<UInstancedStaticMeshComponent>> Batches;
 	TMap<FIntVector, FTile> Tiles;
 	TArray<FIntVector> Wanted;
 	TSet<FIntVector> Dirty;
-	TArray<FShape> Shapes;
 	TArray<TPair<FVector3d, double>> Clearings;
+	TFuture<TArray<FTileResult>> Job;
 	FVector3d WantedFor = FVector3d(TNumericLimits<double>::Max());
 	FDelegateHandle EditHandle;
+	uint64 Epoch = 0;
 	int32 Rocks = 0;
 };

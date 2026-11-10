@@ -149,6 +149,8 @@ public:
 
 	void Serialize(FArchive& Ar);
 
+	FBox3d DifferenceBounds(const FTerrainEdits& Other) const;
+
 	/** A lookup cache for one thread: most samples fall in the brick of the previous one. */
 	struct FSampler
 	{

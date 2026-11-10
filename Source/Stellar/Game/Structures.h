@@ -29,6 +29,7 @@ enum class EStructureType : uint8
 struct FStructure
 {
 	uint32 Id = 0;
+	FString Name;
 	EStructureType Type = EStructureType::FoundationPad;
 	/** The body it stands on (0: the home planet). */
 	int32 BodyId = 0;
@@ -48,6 +49,10 @@ public:
 	/** Adds a structure with a fresh ID; returns the ID. */
 	uint32 Add(EStructureType Type, const FVector3d& Position, const FVector3d& Up, const FVector3d& Forward, int32 BodyId = 0);
 	bool Remove(uint32 Id);
+	bool RenameBeacon(uint32 Id, const FString& Name);
+	/** Signed distance to the actual solid parts of the kit; supports custom player motion. */
+	double Distance(const FVector3d& P, double Limit = 1e30) const;
+	bool Trace(const FVector3d& From, const FVector3d& Dir, double Reach, FVector3d& Hit) const;
 	const FStructure* Find(uint32 Id) const;
 	/** The structure whose footprint contains P (within its height), if any. */
 	const FStructure* At(const FVector3d& P, double Margin = 0.3) const;
@@ -88,9 +93,11 @@ public:
 	const FStructureSet& GetSet() const { return Set; }
 
 	/** Ground check for a structure at a planet-frame point, turned to Forward. */
-	FPlacementCheck Check(EStructureType Type, const FVector3d& Point, const FVector3d& Forward) const;
+	FPlacementCheck Check(EStructureType Type, const FVector3d& Point, const FVector3d& Forward, bool bSnap = false) const;
 
 	uint32 Place(const FPlacementCheck& Where, EStructureType Type);
+	/** Grid and 15 degree rotation snapping in the nearest foundation's frame. */
+	FVector3d Snap(EStructureType Type, const FVector3d& Point, FVector3d& Forward) const;
 	bool Remove(uint32 Id);
 	/** Rebuild every structure's visuals (after loading). */
 	void Rebuild();

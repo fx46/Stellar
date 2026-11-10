@@ -2,7 +2,6 @@
 
 #include "CoreMinimal.h"
 #include "Terrain/TerrainEdits.h"
-#include "Terrain/FluidVolume.h"
 #include "Game/Structures.h"
 
 class FPlanetTerrain;
@@ -29,10 +28,7 @@ STELLAR_API FSiteChoice ChooseStartSite(const FPlanetTerrain& Terrain);
  * - an incline: a 70 m ramp at about 11 degrees, cut 14 m down to a landing pit;
  * - a small cavern: a tunnel from the pit into rock under the plain, ending in a chamber;
  * - two deposits in different rock: iron in the sandstone of the ramp's wall, copper in the
- *   basalt of the chamber's wall, each marked by a beacon; a depot in the yard;
- * - for the 0c fluid spike: a spring on a mound, a channel down its side and across the plain into
- *   a dug basin; and a sealed water pocket two metres behind the ramp's wall, which drains down
- *   the ramp into the pit and the cavern when the wall is breached.
+ *   basalt of the chamber's wall, each marked by a beacon; a depot in the yard.
  *
  * Coordinates are a local level frame at the yard's centre: X forward (the site's view), Y right,
  * Z up, metres; the planet's curvature across the site is about a centimetre.
@@ -53,18 +49,8 @@ struct STELLAR_API FTestSitePlan
 	};
 	TArray<FMarker> Structures;
 
-	FFluidFrame SurfaceWater;
-	FVector3d Spring = FVector3d::ZeroVector;
-	FFluidFrame Aquifer;
-	FVector3d Pocket = FVector3d::ZeroVector;
-	double PocketRadius = 3;
-	/** Where to dig to breach the pocket: on the ramp's flat floor beside it. */
-	FVector3d BreachPoint = FVector3d::ZeroVector;
-	/** The breach itself: a short tunnel from the ramp's floor into the pocket. */
-	TArray<FEditOp> Breach;
-
 	// Named places, for the views and the trial.
-	FVector3d RampTop = FVector3d::ZeroVector, RampBottom = FVector3d::ZeroVector, Chamber = FVector3d::ZeroVector, Basin = FVector3d::ZeroVector;
+	FVector3d RampTop = FVector3d::ZeroVector, RampBottom = FVector3d::ZeroVector, Chamber = FVector3d::ZeroVector;
 
 	/** Planet-frame point at local (x, y, z) from the yard's centre. */
 	FVector3d At(double X, double Y, double Z) const { return Centre + Forward * X + Right * Y + Up * Z; }

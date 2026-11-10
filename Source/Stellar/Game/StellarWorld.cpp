@@ -1,7 +1,6 @@
 #include "Game/StellarWorld.h"
 #include "Stellar.h"
 #include "Terrain/PlanetTerrainActor.h"
-#include "Terrain/FluidActor.h"
 #include "Terrain/RockScatter.h"
 #include "Game/Structures.h"
 #include "Game/StandIns.h"
@@ -13,6 +12,7 @@
 #include "Components/SkyAtmosphereComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "Components/StaticMeshComponent.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
@@ -24,7 +24,7 @@ using Stellar::UU;
 namespace
 {
 
-	void Tangents(const FVector3d& Up, FVector3d& North, FVector3d& East)
+	void Tangents(const FVector3d &Up, FVector3d &North, FVector3d &East)
 	{
 		const FVector3d Reference = FMath::Abs(Up.Z) > 0.99 ? FVector3d(1, 0, 0) : FVector3d(0, 0, 1);
 		East = Reference.Cross(Up).GetSafeNormal();
@@ -32,17 +32,18 @@ namespace
 	}
 
 	/** The direction Metres along the surface from U, at Azimuth from North. */
-	FVector3d Walk(const FVector3d& U, const FVector3d& North, const FVector3d& East, double Azimuth, double Metres, double Radius)
+	FVector3d Walk(const FVector3d &U, const FVector3d &North, const FVector3d &East, double Azimuth, double Metres, double Radius)
 	{
 		const FVector3d T = North * FMath::Cos(Azimuth) + East * FMath::Sin(Azimuth);
 		const double Theta = Metres / Radius;
 		return (U * FMath::Cos(Theta) + T * FMath::Sin(Theta)).GetSafeNormal();
 	}
-}
+} // namespace
 
 AStellarWorld::AStellarWorld()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
+	PrimaryActorTick.TickGroup = TG_PostUpdateWork;
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	Root->SetMobility(EComponentMobility::Movable);
 	RootComponent = Root;
@@ -64,7 +65,7 @@ AStellarWorld::AStellarWorld()
 	SkyLight = CreateDefaultSubobject<USkyLightComponent>(TEXT("SkyLight"));
 	SkyLight->SetupAttachment(Root);
 	SkyLight->SetMobility(EComponentMobility::Movable);
-	SkyLight->bRealTimeCapture = true;
+	SkyLight->bRealTimeCapture = false; // recapture on explicit lighting changes, not every frame
 	SkyLight->SetIntensity(1.f);
 
 	// Clouds over the plain: scale cues kilometres up (milestone 0 step 4).
@@ -78,7 +79,7 @@ AStellarWorld::AStellarWorld()
 	PostProcess = CreateDefaultSubobject<UPostProcessComponent>(TEXT("PostProcess"));
 	PostProcess->SetupAttachment(Root);
 	PostProcess->bUnbound = true;
-	FPostProcessSettings& S = PostProcess->Settings;
+	FPostProcessSettings &S = PostProcess->Settings;
 	S.bOverride_AutoExposureMinBrightness = true;
 	S.bOverride_AutoExposureMaxBrightness = true;
 	S.bOverride_AutoExposureBias = true;
@@ -87,11 +88,11 @@ AStellarWorld::AStellarWorld()
 	S.AutoExposureBias = -0.3f;
 }
 
-AStellarWorld* AStellarWorld::Get(UWorld* World)
+AStellarWorld *AStellarWorld::Get(UWorld *World)
 {
 	if (World == nullptr)
 		return nullptr;
-	AStellarWorld* Found = nullptr;
+	AStellarWorld *Found = nullptr;
 	for (TActorIterator<AStellarWorld> It(World); It; ++It)
 	{
 		Found = *It;
@@ -120,17 +121,21 @@ void AStellarWorld::EnsureBuilt()
 		return;
 	bBuilt = true;
 
-	Solid = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Solid.M_Solid"));
+	Solid = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Visual/Materials/M_IndustrialHQ.M_IndustrialHQ"));
+	if (!Solid)
+		Solid = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Solid.M_Solid"));
 	if (Solid == nullptr)
 		Solid = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 	Ghost = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Ghost.M_Ghost"));
-	Water = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Water.M_Water"));
-	if (UMaterialInterface* CloudMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst")))
+	if (UMaterialInterface *CloudMaterial = LoadObject<UMaterialInterface>(
+			nullptr, TEXT("/Engine/EngineSky/VolumetricClouds/m_SimpleVolumetricCloud_Inst.m_SimpleVolumetricCloud_Inst")))
 		Clouds->SetMaterial(CloudMaterial);
 	Cursor = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_BrushCursor.M_BrushCursor"));
 	if (Cursor == nullptr)
 		Cursor = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"));
-	CubeMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+	CubeMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Visual/Meshes/SM_BevelBox.SM_BevelBox"));
+	if (!CubeMesh)
+		CubeMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
 	SphereMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
 	CylinderMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
 	ConeMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cone.Cone"));
@@ -144,7 +149,7 @@ void AStellarWorld::EnsureBuilt()
 	const double T0 = FPlatformTime::Seconds();
 	ChooseSite();
 	UE_LOG(LogStellar, Log, TEXT("Site height %.0f m, ridge %.1f deg at %.1f km (chosen in %.0f ms)"), SiteHeight, RidgeElevationDeg,
-		RidgeDistance / 1000.0, (FPlatformTime::Seconds() - T0) * 1000.0);
+		   RidgeDistance / 1000.0, (FPlatformTime::Seconds() - T0) * 1000.0);
 
 	// Planet axes -> world axes: the site's view to +X, its up to +Z, its ground at the origin.
 	const FVector3d Right = SiteUp.Cross(SiteForward).GetSafeNormal();
@@ -173,14 +178,14 @@ void AStellarWorld::EnsureBuilt()
 
 	Structures = GetWorld()->SpawnActor<AStructuresActor>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
 	Structures->Setup(this, Terrain);
-	Fluids = GetWorld()->SpawnActor<AFluidActor>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
-	Fluids->Setup(Terrain, Water != nullptr ? Water.Get() : SolidMaterial(FLinearColor(0.02f, 0.08f, 0.12f), 0.05f));
 	Rocks = GetWorld()->SpawnActor<ARockScatter>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
 	Rocks->Setup(Terrain, Terrain->TerrainMaterial);
 	{
 		// Clear ground where the astronaut starts and where the stand-ins stand.
 		const FVector3d SiteRight = SiteUp.Cross(SiteForward).GetSafeNormal();
-		auto Clear = [&](double F, double S, double R) { Rocks->AddClearing(Terrain->GetTerrain().SurfaceAt(SiteSurface + SiteForward * F + SiteRight * S), R); };
+		auto Clear = [&](double F, double S, double R) {
+			Rocks->AddClearing(Terrain->GetTerrain().SurfaceAt(SiteSurface + SiteForward * F + SiteRight * S), R);
+		};
 		Clear(0, 0, 25);
 		Clear(140, 38, 26);
 		Clear(330, -150, 30);
@@ -197,30 +202,22 @@ void AStellarWorld::BuildTestSite()
 	TestSite = FTestSitePlan::Build(Terrain->GetTerrain(), SiteSurface, SiteUp, SiteForward);
 	Terrain->MutableTerrain().Field.SetDeposits(TestSite.Deposits);
 	Terrain->ApplyNow(TestSite.Ops);
-	for (const FTestSitePlan::FMarker& M : TestSite.Structures)
+	for (const FTestSitePlan::FMarker &M : TestSite.Structures)
 	{
 		FPlacementCheck Where = Structures->Check(M.Type, M.Position, M.Forward);
 		Where.bValid = true; // authored: placed even where the check would ask for grading
 		Structures->Place(Where, M.Type);
 	}
-	const int32 Surface = Fluids->AddRegion(TestSite.SurfaceWater);
-	FFluidSpring Spring;
-	Spring.Position = TestSite.Spring;
-	Spring.Rate = 0.8;
-	Spring.Remaining = 160;
-	Fluids->AddSpring(Surface, Spring);
-	const int32 Aquifer = Fluids->AddRegion(TestSite.Aquifer);
-	Fluids->Region(Aquifer).FillSphere(TestSite.Pocket, TestSite.PocketRadius);
 	bTestSite = true;
-	UE_LOG(LogStellar, Log, TEXT("Test site built in %.0f ms: %d edits, %d bricks (%.1f MB), %.0f m3 of water in the pocket"),
-		(FPlatformTime::Seconds() - T0) * 1000.0, TestSite.Ops.Num(), Terrain->GetEdits()->NumBricks(),
-		Terrain->GetEdits()->BrickBytes() / (1024.0 * 1024.0), Fluids->Region(Aquifer).CubicMetres());
+	UE_LOG(LogStellar, Log, TEXT("Test site built in %.0f ms: %d edits, %d bricks (%.1f MB)"),
+		   (FPlatformTime::Seconds() - T0) * 1000.0, TestSite.Ops.Num(), Terrain->GetEdits()->NumBricks(),
+		   Terrain->GetEdits()->BrickBytes() / (1024.0 * 1024.0));
 }
 
-bool AStellarWorld::FindLandmark(FVector3d& OutPoint, FString& OutKind) const
+bool AStellarWorld::FindLandmark(FVector3d &OutPoint, FString &OutKind) const
 {
 	// Rings of samples around the site, out to 40 km: the nearest mesa or spire.
-	const FPlanetField& F = Terrain->GetTerrain().Field;
+	const FPlanetField &F = Terrain->GetTerrain().Field;
 	const double R = F.GetRadius();
 	FVector3d North, East;
 	Tangents(SiteUp, North, East);
@@ -239,11 +236,11 @@ bool AStellarWorld::FindLandmark(FVector3d& OutPoint, FString& OutKind) const
 	return false;
 }
 
-UMaterialInterface* AStellarWorld::GhostMaterial(const FLinearColor& Color)
+UMaterialInterface *AStellarWorld::GhostMaterial(const FLinearColor &Color)
 {
 	if (Ghost == nullptr)
 		return SolidMaterial(Color, 0.5f, 0.f, 2.f);
-	UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(Ghost, this);
+	UMaterialInstanceDynamic *M = UMaterialInstanceDynamic::Create(Ghost, this);
 	M->SetVectorParameterValue(TEXT("Color"), Color);
 	Instances.Add(M);
 	return M;
@@ -260,9 +257,9 @@ void AStellarWorld::ChooseSite()
 	RidgeElevationDeg = C.RidgeElevationDeg;
 }
 
-UMaterialInterface* AStellarWorld::SolidMaterial(const FLinearColor& Color, float Roughness, float Metallic, float Emissive)
+UMaterialInterface *AStellarWorld::SolidMaterial(const FLinearColor &Color, float Roughness, float Metallic, float Emissive)
 {
-	UMaterialInstanceDynamic* M = UMaterialInstanceDynamic::Create(Solid, this);
+	UMaterialInstanceDynamic *M = UMaterialInstanceDynamic::Create(Solid, this);
 	M->SetVectorParameterValue(TEXT("Color"), Color);
 	M->SetScalarParameterValue(TEXT("Roughness"), Roughness);
 	M->SetScalarParameterValue(TEXT("Metallic"), Metallic);
@@ -271,14 +268,11 @@ UMaterialInterface* AStellarWorld::SolidMaterial(const FLinearColor& Color, floa
 	return M;
 }
 
-USceneComponent* AStellarWorld::Group(double Forward, double Side, float YawDeg, double Sink)
+USceneComponent *AStellarWorld::Group(double Forward, double Side, float YawDeg, double Sink)
 {
-	const FPlanetTerrain& T = Terrain->GetTerrain();
+	const FPlanetTerrain &T = Terrain->GetTerrain();
 	const FVector3d Right = SiteUp.Cross(SiteForward).GetSafeNormal();
-	auto Ground = [&](double F, double S, double& Height)
-	{
-		return T.SurfaceAt(SiteSurface + SiteForward * F + Right * S, &Height);
-	};
+	auto Ground = [&](double F, double S, double &Height) { return T.SurfaceAt(SiteSurface + SiteForward * F + Right * S, &Height); };
 	double Height;
 	FVector3d Point = Ground(Forward, Side, Height);
 	const FVector3d Up = Point.GetSafeNormal();
@@ -298,7 +292,7 @@ USceneComponent* AStellarWorld::Group(double Forward, double Side, float YawDeg,
 	Point -= Up * Sink;
 	const FVector3d Fwd = (SiteForward - Up * SiteForward.Dot(Up)).GetSafeNormal();
 
-	USceneComponent* Node = NewObject<USceneComponent>(this);
+	USceneComponent *Node = NewObject<USceneComponent>(this);
 	Node->SetMobility(EComponentMobility::Movable);
 	Node->SetupAttachment(Root);
 	Node->RegisterComponent();
@@ -315,6 +309,7 @@ void AStellarWorld::SetSun(double ElevationDeg, double AzimuthDeg)
 	const double E = FMath::DegreesToRadians(SunElevationDeg), A = FMath::DegreesToRadians(SunAzimuthDeg);
 	SunDirection = (SiteUp * FMath::Sin(E) + (SiteForward * FMath::Cos(A) + Right * FMath::Sin(A)) * FMath::Cos(E)).GetSafeNormal();
 	Sun->SetWorldRotation((-Terrain->PlanetDirToWorld(SunDirection)).Rotation());
+	bSkyDirty = true;
 }
 
 void AStellarWorld::PlaceStandIns()
@@ -342,17 +337,16 @@ void AStellarWorld::PlaceStandIns()
 	Meshes.Cylinder = CylinderMesh;
 	Meshes.Cone = ConeMesh;
 	Meshes.Sphere = SphereMesh;
-	auto Make = [&](double Forward, double Side, float YawDeg, double Sink, void (*Build)(FKit&, const FStandInPalette&))
-	{
-		USceneComponent* Node = Group(Forward, Side, YawDeg, Sink);
+	auto Make = [&](double Forward, double Side, float YawDeg, double Sink, void (*Build)(FKit &, const FStandInPalette &)) {
+		USceneComponent *Node = Group(Forward, Side, YawDeg, Sink);
 		FKit Kit(this, Node, Meshes);
 		Build(Kit, P);
 		return Node;
 	};
 	Make(7, 1.6, 0, 0.05, &StandIns::Person);
 	Make(12, -2.4, 15, 0.05, &StandIns::Rover);
-	Make(140, 38, -25, 0.3, &StandIns::DrillCrawler);
-	Make(330, -150, 35, 0.6, &StandIns::WalkingFactory);
+	AddDust(Make(140, 38, -25, 0.3, &StandIns::DrillCrawler), 1.0);
+	AddDust(Make(330, -150, 35, 0.6, &StandIns::WalkingFactory), 2.0);
 	// The megastructure needs ground flat across 1.6 km, or it stands half buried in a dune: the
 	// flattest footprint within a few kilometres of 2.6 km out, front-left of the view.
 	double BestF = 2600, BestS = -900, BestScore = TNumericLimits<double>::Max();
@@ -377,7 +371,41 @@ void AStellarWorld::PlaceStandIns()
 				BestS = S;
 			}
 		}
-	const USceneComponent* Mega = Make(BestF, BestS, 10, 40, &StandIns::Megastructure);
+	const USceneComponent *Mega = Make(BestF, BestS, 10, 40, &StandIns::Megastructure);
 	MegastructureBase = Terrain->WorldToPlanet(Mega->GetComponentLocation());
 	MegastructureFace = Terrain->WorldDirToPlanet(-Mega->GetForwardVector());
+}
+
+void AStellarWorld::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	if (bSkyDirty && Terrain && Terrain->HasTerrain())
+	{
+		SkyLight->RecaptureSky();
+		bSkyDirty = false;
+	}
+}
+void AStellarWorld::AddDust(USceneComponent *Parent, double Scale)
+{
+	UMaterialInterface *Dust = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Visual/Materials/M_DustHQ.M_DustHQ"));
+	if (!Dust)
+		return;
+	UInstancedStaticMeshComponent *C = NewObject<UInstancedStaticMeshComponent>(this);
+	C->SetupAttachment(Parent);
+	C->SetMobility(EComponentMobility::Movable);
+	C->SetStaticMesh(LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Plane.Plane")));
+	C->SetMaterial(0, Dust);
+	C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	C->SetCanEverAffectNavigation(false);
+	C->SetCastShadow(false);
+	C->bAffectDistanceFieldLighting = false;
+	C->bAffectDynamicIndirectLighting = false;
+	C->SetCullDistances(20000, 40000);
+	C->RegisterComponent();
+	FRandomStream Rng(42);
+	for (int32 I = 0; I < 6; ++I)
+	{
+		const FVector Position(Rng.FRandRange(-15, 15) * Scale * UU, Rng.FRandRange(-9, 9) * Scale * UU, (2 + I * .4) * Scale * UU);
+		C->AddInstance(FTransform(FRotator(90, I * 57, 0), Position, FVector(7 * Scale, 18 * Scale, 1)), false);
+	}
 }

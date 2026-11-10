@@ -6,9 +6,11 @@
 
 using Stellar::UU;
 
-void FKit::Add(UStaticMesh* Mesh, UMaterialInterface* M, const FTransform& T)
+void FKit::Add(UStaticMesh *Mesh, UMaterialInterface *M, const FTransform &T)
 {
-	UInstancedStaticMeshComponent*& C = Batches.FindOrAdd(TPair<UStaticMesh*, UMaterialInterface*>(Mesh, M));
+	const bool bDetail = T.GetScale3D().GetAbsMax() < .2;
+	auto &Group = bDetail ? DetailBatches : Batches;
+	UInstancedStaticMeshComponent *&C = Group.FindOrAdd(TPair<UStaticMesh *, UMaterialInterface *>(Mesh, M));
 	if (C == nullptr)
 	{
 		C = NewObject<UInstancedStaticMeshComponent>(Owner);
@@ -16,34 +18,36 @@ void FKit::Add(UStaticMesh* Mesh, UMaterialInterface* M, const FTransform& T)
 		C->SetStaticMesh(Mesh);
 		C->SetMaterial(0, M);
 		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		C->SetCastShadow(!bDetail);
+		C->SetCanEverAffectNavigation(false);
 		C->SetupAttachment(Parent);
 		C->RegisterComponent();
 	}
 	C->AddInstance(T, false);
 }
 
-void FKit::Box(UMaterialInterface* M, const FVector& Centre, const FVector& Size, const FRotator& Rotation)
+void FKit::Box(UMaterialInterface *M, const FVector &Centre, const FVector &Size, const FRotator &Rotation)
 {
 	Add(Meshes.Cube, M, FTransform(Rotation, Centre * UU, Size)); // the cube is 1 m
 }
 
-void FKit::Cyl(UMaterialInterface* M, const FVector& Centre, double Radius, double Length, const FRotator& Rotation)
+void FKit::Cyl(UMaterialInterface *M, const FVector &Centre, double Radius, double Length, const FRotator &Rotation)
 {
 	Add(Meshes.Cylinder, M, FTransform(Rotation, Centre * UU, FVector(Radius * 2, Radius * 2, Length))); // 1 m across and tall
 }
 
-void FKit::Cone(UMaterialInterface* M, const FVector& Centre, double Radius, double Length, const FRotator& Rotation)
+void FKit::Cone(UMaterialInterface *M, const FVector &Centre, double Radius, double Length, const FRotator &Rotation)
 {
 	Add(Meshes.Cone, M, FTransform(Rotation, Centre * UU, FVector(Radius * 2, Radius * 2, Length)));
 }
 
-void FKit::Ball(UMaterialInterface* M, const FVector& Centre, double Radius)
+void FKit::Ball(UMaterialInterface *M, const FVector &Centre, double Radius)
 {
 	Add(Meshes.Sphere, M, FTransform(FRotator::ZeroRotator, Centre * UU, FVector(Radius * 2)));
 }
 
-void FKit::Greeble(UMaterialInterface* M, const FVector& FaceCentre, const FVector& Normal, const FVector& Across1, const FVector& Across2,
-	int32 Count, double MaxSize, FRandomStream& Rng)
+void FKit::Greeble(UMaterialInterface *M, const FVector &FaceCentre, const FVector &Normal, const FVector &Across1, const FVector &Across2,
+				   int32 Count, double MaxSize, FRandomStream &Rng)
 {
 	// Panels, boxes and vents standing a little proud of a face: the "readable mechanism" detail.
 	const FRotator Frame = FRotationMatrix::MakeFromXZ(Normal, FMath::Abs(Normal.Z) < 0.9 ? FVector::UpVector : FVector::ForwardVector).Rotator();
@@ -56,7 +60,7 @@ void FKit::Greeble(UMaterialInterface* M, const FVector& FaceCentre, const FVect
 	}
 }
 
-void StandIns::Person(FKit& K, const FStandInPalette& P)
+void StandIns::Person(FKit &K, const FStandInPalette &P)
 {
 	for (int32 S = -1; S <= 1; S += 2)
 	{
@@ -69,7 +73,7 @@ void StandIns::Person(FKit& K, const FStandInPalette& P)
 	K.Box(P.Visor, FVector(0.12, 0, 1.64), FVector(0.07, 0.2, 0.09));
 }
 
-void StandIns::Rover(FKit& K, const FStandInPalette& P)
+void StandIns::Rover(FKit &K, const FStandInPalette &P)
 {
 	// A six-wheeled survey rover with a sensor mast and headlights (board image 16).
 	K.Box(P.Paint, FVector(0, 0, 0.56), FVector(1.3, 0.8, 0.32));
@@ -89,7 +93,7 @@ void StandIns::Rover(FKit& K, const FStandInPalette& P)
 	K.Box(P.Accent, FVector(0.651, 0, 0.5), FVector(0.01, 0.6, 0.05));
 }
 
-void StandIns::DrillCrawler(FKit& K, const FStandInPalette& P)
+void StandIns::DrillCrawler(FKit &K, const FStandInPalette &P)
 {
 	// A tracked drill crawler, 34 m long, 17 m tall (board images 9 and 11): two track units, a
 	// worn hull, a spiral-toothed drill head, stacks, tanks, railings and work lights.
@@ -150,7 +154,7 @@ void StandIns::DrillCrawler(FKit& K, const FStandInPalette& P)
 	K.Box(P.Lamp, FVector(7.2, 1.2, 17.4), FVector(0.15, 0.6, 0.3));
 }
 
-void StandIns::WalkingFactory(FKit& K, const FStandInPalette& P)
+void StandIns::WalkingFactory(FKit &K, const FStandInPalette &P)
 {
 	// A mobile factory on six legs, 40 m to the roof and 52 m to the top of its stack (board
 	// image 8): a worn box of a body with rows of windows, plates, a smokestack and lamps under it.
@@ -186,7 +190,7 @@ void StandIns::WalkingFactory(FKit& K, const FStandInPalette& P)
 		}
 }
 
-void StandIns::Megastructure(FKit& K, const FStandInPalette& P)
+void StandIns::Megastructure(FKit &K, const FStandInPalette &P)
 {
 	// A brutalist industrial mass, 1.6 km long and 340 m tall (board images 21-26): few large
 	// planes, rows of openings, vertical fins, one orange accent band, small lights for scale.

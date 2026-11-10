@@ -14,8 +14,8 @@ order in the export.
 | Infinite, fully deformable 3D world | Milestone 0: 1000 km editable planet, further bodies later |
 | 3D mining logistics: automated drilling machines carve tunnels, construct shafts and connect deposits | Milestone 3 |
 | Elaborate processing chains, physical transport layouts, programmable robots, digging through challenging geology | Milestones 1-5 |
-| Fluid mechanics: lava, underground gases, groundwater and pressure become engineering challenges | 0c spike, milestone 6 |
-| Terrain-based machines: excavate a reservoir, sculpt a channel, build a giant underground heat exchanger | Milestone 6 |
+| Fluid mechanics: lava, underground gases, groundwater and pressure become engineering challenges | Dropped 2026-11-09 after the 0c spike: no terrain fluids (see the plan's scope change) |
+| Terrain-based machines: excavate a reservoir, sculpt a channel, build a giant underground heat exchanger | Milestone 6: the heat exchanger in rock; reservoirs and channels dropped with the fluids |
 | Satisfactory without belts: machines have wanted inputs; bots are modular, general and dynamic | Milestones 1-4 |
 | Small independent bots weaving between depots, orderly lanes of cargo carriers, modular trains; heavy haulers need wide foundations and gentle slopes, making road design part of the logistics puzzle; foundation roads with designed, dedicated lanes | Milestone 2 |
 | Robots with interchangeable modules: drills, cargo containers, wheels, **legs**, batteries, **sensors**, **manipulators**, **fabrication tools**. "Snatoms." Connection points | Milestone 4 (sockets) - the module list is wider than the plan's |
@@ -50,7 +50,8 @@ from which many machines can be built, rather than a catalogue of fixed vehicles
    tunnel): the excavation frontier. Tunnels are roads; lights are small against dark rock.
 5. **Hopeful terraforming** (14 legged bots venting green gas by blue pools on a red plain at
    sunset; 15 small bots around a pond under a giant planet, a domed tower behind): the
-   brighter register. Water shaped by terrain, with repeated autonomous activity.
+   brighter register: repeated autonomous activity in open daylight. (Terrain water is not
+   pursued since 2026-11-09.)
 6. **Sites from above** (17 a modular base on a white-and-red plain, small bots around it):
    the planning view's subject.
 7. **Vertical scale** (19 rockets and towers in mist behind a person in the foreground): launch
