@@ -7,6 +7,7 @@
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Serialization/Archive.h"
+#include "Misc/ScopeExit.h"
 
 using Stellar::UU;
 namespace
@@ -84,35 +85,156 @@ uint32 FStructureSet::Add(EStructureType Type, const FVector3d& Position, const 
 	S.Position = Position;
 	S.Up = Up.GetSafeNormal();
 	S.Forward = (Forward - S.Up * Forward.Dot(S.Up)).GetSafeNormal();
-	Items.Add(S);
+	IndexAdd(Items.Add(S));
 	return S.Id;
 }
 
 bool FStructureSet::Remove(uint32 Id)
 {
-	return Items.RemoveAll([Id](const FStructure& S) { return S.Id == Id; }) > 0;
+	const int32* Index = ById.Find(Id);
+	if (Index == nullptr)
+		return false;
+	// Keeps insertion order (At and the factory's link order depend on it); removal is rare, so
+	// the index is simply rebuilt.
+	Items.RemoveAt(*Index);
+	RebuildIndex();
+	return true;
 }
 
 bool FStructureSet::Relocate(uint32 Id, const FVector3d& Position, const FVector3d& Up, const FVector3d& Forward)
 {
-	FStructure* S = Items.FindByPredicate([Id](const FStructure& Item) { return Item.Id == Id; });
-	if (S == nullptr)
+	const int32* Found = ById.Find(Id);
+	if (Found == nullptr)
 		return false;
-	S->Position = Position;
-	S->Up = Up.GetSafeNormal();
-	S->Forward = (Forward - S->Up * Forward.Dot(S->Up)).GetSafeNormal();
+	const int32 Index = *Found;
+	FStructure& S = Items[Index];
+	const FIntVector OldCell = CellOf(S.Position);
+	if (TArray<int32>* Old = Cells.Find(OldCell))
+	{
+		Old->RemoveSingleSwap(Index);
+		if (Old->Num() == 0)
+			Cells.Remove(OldCell);
+	}
+	S.Position = Position;
+	S.Up = Up.GetSafeNormal();
+	S.Forward = (Forward - S.Up * Forward.Dot(S.Up)).GetSafeNormal();
+	Cells.FindOrAdd(CellOf(S.Position)).Add(Index);
 	return true;
 }
 
 const FStructure* FStructureSet::Find(uint32 Id) const
 {
-	return Items.FindByPredicate([Id](const FStructure& S) { return S.Id == Id; });
+	const int32* Index = ById.Find(Id);
+	return Index != nullptr ? &Items[*Index] : nullptr;
+}
+
+// ---- the index ----
+
+double FStructureSet::MaxReach()
+{
+	static const double Reach = []
+	{
+		double R = 0;
+		for (int32 T = 0; T < int32(EStructureType::Count); T++)
+		{
+			const EStructureType Type = EStructureType(T);
+			Boxes(Type, [&R](FVector3d C, FVector3d H) { R = FMath::Max(R, (C.GetAbs() + H).Length()); });
+			const FVector3d Half = HalfSize(Type);
+			R = FMath::Max(R, FVector3d(Half.X, Half.Y, FMath::Max(1.0, Half.Z * 2)).Length());
+		}
+		return R;
+	}();
+	return Reach;
+}
+
+FIntVector FStructureSet::CellOf(const FVector3d& P)
+{
+	// Clamped so absurd (but valid) positions cannot overflow; clamping is monotonic, so box
+	// queries still find everything inside them.
+	auto Axis = [](double V) { return int32(FMath::FloorToDouble(FMath::Clamp(V / CellSize, -1e9, 1e9))); };
+	return FIntVector(Axis(P.X), Axis(P.Y), Axis(P.Z));
+}
+
+void FStructureSet::IndexAdd(int32 Index)
+{
+	ById.Add(Items[Index].Id, Index);
+	Cells.FindOrAdd(CellOf(Items[Index].Position)).Add(Index);
+}
+
+void FStructureSet::RebuildIndex()
+{
+	ById.Reset();
+	Cells.Reset();
+	for (int32 I = 0; I < Items.Num(); I++)
+		IndexAdd(I);
+}
+
+void FStructureSet::Near(const FVector3d& Center, double Radius, TArray<int32>& Out) const
+{
+	Out.Reset();
+	if (!bSpatialIndex)
+	{
+		for (int32 I = 0; I < Items.Num(); I++)
+			Out.Add(I);
+		return;
+	}
+	auto Inside = [&](int32 I)
+	{
+		const FVector3d D = (Items[I].Position - Center).GetAbs();
+		return D.X <= Radius && D.Y <= Radius && D.Z <= Radius;
+	};
+	const FIntVector Lo = CellOf(Center - FVector3d(Radius)), Hi = CellOf(Center + FVector3d(Radius));
+	// Counted in doubles: a huge radius spans ~2e9 cells per axis, whose cube overflows an int64.
+	const double Span = (double(Hi.X) - Lo.X + 1) * (double(Hi.Y) - Lo.Y + 1) * (double(Hi.Z) - Lo.Z + 1);
+	if (!FMath::IsFinite(Radius) || Span > double(Cells.Num() + 27))
+	{
+		// A query wider than the occupied cells (a long ray, a far limit): scan the list.
+		for (int32 I = 0; I < Items.Num(); I++)
+			if (Inside(I))
+				Out.Add(I);
+		return;
+	}
+	for (int32 X = Lo.X; X <= Hi.X; X++)
+		for (int32 Y = Lo.Y; Y <= Hi.Y; Y++)
+			for (int32 Z = Lo.Z; Z <= Hi.Z; Z++)
+				if (const TArray<int32>* Cell = Cells.Find(FIntVector(X, Y, Z)))
+					for (int32 I : *Cell)
+						if (Inside(I))
+							Out.Add(I);
+	Out.Sort();
+}
+
+void FStructureSet::ForEachNear(const FVector3d& Center, double Radius, TFunctionRef<void(const FStructure&)> Visit) const
+{
+	TArray<int32> Indices;
+	Near(Center, Radius, Indices);
+	for (int32 I : Indices)
+		Visit(Items[I]);
+}
+
+const FStructure* FStructureSet::Nearest(EStructureType Type, const FVector3d& P, double Radius) const
+{
+	const FStructure* Best = nullptr;
+	double Closest = Radius;
+	ForEachNear(P, Radius, [&](const FStructure& S)
+	{
+		const double D = FVector3d::Dist(S.Position, P);
+		if (S.Type == Type && D < Closest)
+		{
+			Best = &S;
+			Closest = D;
+		}
+	});
+	return Best;
 }
 
 const FStructure* FStructureSet::At(const FVector3d& P, double Margin) const
 {
-	for (const FStructure& S : Items)
+	TArray<int32> Candidates;
+	Near(P, MaxReach() + 2 * FMath::Max(0.0, Margin) + 0.1, Candidates);
+	for (int32 Index : Candidates)
 	{
+		const FStructure& S = Items[Index];
 		const FVector3d Half = HalfSize(S.Type);
 		const FVector3d Q = P - S.Position;
 		const FVector3d Side = S.Up.Cross(S.Forward);
@@ -125,7 +247,8 @@ const FStructure* FStructureSet::At(const FVector3d& P, double Margin) const
 
 bool FStructureSet::RenameBeacon(uint32 Id, const FString& Name)
 {
-	FStructure* S = Items.FindByPredicate([Id](const FStructure& Item) { return Item.Id == Id; });
+	const int32* Index = ById.Find(Id);
+	FStructure* S = Index != nullptr ? &Items[*Index] : nullptr;
 	FString Clean = Name.TrimStartAndEnd().Left(64);
 	for (TCHAR& C : Clean)
 		if (C < 32)
@@ -139,8 +262,12 @@ bool FStructureSet::RenameBeacon(uint32 Id, const FString& Name)
 double FStructureSet::Distance(const FVector3d& P, double Limit) const
 {
 	double Best = Limit;
-	for (const FStructure& S : Items)
+	// Nothing further than Limit + 12 m passes the skip below, so look no further than that.
+	TArray<int32> Candidates;
+	Near(P, FMath::Max(0.0, Limit) + 12, Candidates);
+	for (int32 Index : Candidates)
 	{
+		const FStructure& S = Items[Index];
 		if (FVector3d::Dist(P, S.Position) > FMath::Max(0.0, Best) + 12)
 			continue;
 		const FVector3d L = Local(S, P);
@@ -159,8 +286,13 @@ bool FStructureSet::Trace(const FVector3d& From, const FVector3d& Dir, double Re
 {
 	double Best = Reach;
 	bool bHit = false;
-	for (const FStructure& S : Items)
+	// Structures whose solids could meet the segment: origins within MaxReach of its bounding box.
+	const FVector3d HalfSpan = (Dir * (Reach * 0.5)).GetAbs();
+	TArray<int32> Candidates;
+	Near(From + Dir * (Reach * 0.5), HalfSpan.GetMax() + MaxReach() + 0.1, Candidates);
+	for (int32 Index : Candidates)
 	{
+		const FStructure& S = Items[Index];
 		const FVector3d O = Local(S, From);
 		const FVector3d D(Dir.Dot(S.Forward), Dir.Dot(S.Up.Cross(S.Forward)), Dir.Dot(S.Up));
 		Boxes(S.Type,
@@ -198,8 +330,13 @@ bool FStructureSet::Overlaps(EStructureType Type, const FVector3d& Position, con
 {
 	// SAT on the four footprint axes. Touching edges are allowed for tiled foundations.
 	const FVector3d Up = Position.GetSafeNormal(), Side = Up.Cross(Forward).GetSafeNormal(), Half = HalfSize(Type);
-	for (const FStructure& S : Items)
+	// Footprints can only interpenetrate when their origins are within both reaches on every axis;
+	// four reaches is a generous bound.
+	TArray<int32> Candidates;
+	Near(Position, 4 * MaxReach(), Candidates);
+	for (int32 Index : Candidates)
 	{
+		const FStructure& S = Items[Index];
 		const FVector3d H = HalfSize(S.Type), OtherSide = S.Up.Cross(S.Forward), Delta = S.Position - Position;
 		double MinA = 1e30, MaxA = -1e30, MinB = 1e30, MaxB = -1e30;
 		Boxes(Type,
@@ -237,6 +374,11 @@ bool FStructureSet::Overlaps(EStructureType Type, const FVector3d& Position, con
 
 void FStructureSet::Serialize(FArchive& Ar)
 {
+	ON_SCOPE_EXIT
+	{
+		if (Ar.IsLoading())
+			RebuildIndex();
+	};
 	int32 Version = 2;
 	Ar << Version << NextId;
 	int32 Num = Items.Num();
@@ -456,14 +598,7 @@ FPlacementCheck AStructuresActor::Check(EStructureType Type, const FVector3d& Po
 	const double Uneven = Highest - Lowest;
 	if (bSnap && Type == EStructureType::FoundationPad)
 	{
-		const FStructure* Anchor = nullptr;
-		double Nearest = 32;
-		for (const FStructure& S : Set.All())
-			if (S.Type == EStructureType::FoundationPad && FVector3d::Dist(S.Position, Point) < Nearest)
-			{
-				Anchor = &S;
-				Nearest = FVector3d::Dist(S.Position, Point);
-			}
+		const FStructure* Anchor = Set.Nearest(EStructureType::FoundationPad, Point, 32);
 		if (Anchor)
 		{
 			const double Height = (Anchor->Position - Point).Dot(R.Up);
@@ -636,14 +771,7 @@ void AStructuresActor::Highlight(uint32 Id)
 
 FVector3d AStructuresActor::Snap(EStructureType Type, const FVector3d& Point, FVector3d& Forward) const
 {
-	const FStructure* Anchor = nullptr;
-	double Nearest = 32.0;
-	for (const FStructure& S : Set.All())
-		if (S.Type == EStructureType::FoundationPad && FVector3d::Dist(S.Position, Point) < Nearest)
-		{
-			Anchor = &S;
-			Nearest = FVector3d::Dist(S.Position, Point);
-		}
+	const FStructure* Anchor = Set.Nearest(EStructureType::FoundationPad, Point, 32);
 	const FVector3d Up = Anchor ? Anchor->Up : Point.GetSafeNormal();
 	FVector3d X = Anchor ? Anchor->Forward : (Planet->SiteForward - Up * Planet->SiteForward.Dot(Up)).GetSafeNormal();
 	if (X.IsNearlyZero())

@@ -1,5 +1,6 @@
 #include "Game/Factory.h"
 #include "Serialization/Archive.h"
+#include "Misc/ScopeExit.h"
 
 // ---- recipes ----
 
@@ -136,10 +137,18 @@ void FFactory::Sync(const FStructureSet& Structures)
 		const FStructure* S = Structures.Find(N.Id);
 		return S == nullptr || S->Type != N.Type;
 	});
+	RebuildIndex();
 	for (const FStructure& S : Structures.All())
 		if (HasNode(S.Type) && Find(S.Id) == nullptr)
-			Items.Add(MakeNode(S.Id, S.Type));
+			ById.Add(S.Id, Items.Add(MakeNode(S.Id, S.Type)));
 	Relink(Structures);
+}
+
+void FFactory::RebuildIndex()
+{
+	ById.Reset();
+	for (int32 I = 0; I < Items.Num(); I++)
+		ById.Add(Items[I].Id, I);
 }
 
 void FFactory::Relink(const FStructureSet& Structures)
@@ -165,9 +174,35 @@ void FFactory::Relink(const FStructureSet& Structures)
 		}
 	auto Supplies = [](EPortKind K) { return K == EPortKind::Output || K == EPortKind::Storage; };
 	auto Accepts = [](EPortKind K) { return K == EPortKind::Input || K == EPortKind::Storage; };
+	// Docked ports are at most sqrt(DockAcross^2 + DockHeight^2) apart, under one cell: only the
+	// 27 cells around a port can hold its partners. Partners are visited in port order, so links
+	// come out in the same order as an all-pairs pass (the order Tick shares pull budget in).
+	constexpr double Cell = 2.0;
+	static_assert(DockAcross * DockAcross + DockHeight * DockHeight < Cell * Cell, "dock reach must fit in one cell");
+	auto CellOf = [](const FVector3d& P)
+	{
+		auto Axis = [](double V) { return int32(FMath::FloorToDouble(FMath::Clamp(V / Cell, -1e9, 1e9))); };
+		return FIntVector(Axis(P.X), Axis(P.Y), Axis(P.Z));
+	};
+	TMap<FIntVector, TArray<int32>> Grid;
+	for (int32 I = 0; I < Ports.Num(); I++)
+		Grid.FindOrAdd(CellOf(Ports[I].Position)).Add(I);
+	TArray<int32> Partners;
 	for (const FPlaced& A : Ports)
-		for (const FPlaced& B : Ports)
+	{
+		if (!Supplies(A.Kind))
+			continue;
+		Partners.Reset();
+		const FIntVector C = CellOf(A.Position);
+		for (int32 X = -1; X <= 1; X++)
+			for (int32 Y = -1; Y <= 1; Y++)
+				for (int32 Z = -1; Z <= 1; Z++)
+					if (const TArray<int32>* In = Grid.Find(C + FIntVector(X, Y, Z)))
+						Partners.Append(*In);
+		Partners.Sort();
+		for (int32 PartnerIndex : Partners)
 		{
+			const FPlaced& B = Ports[PartnerIndex];
 			if (A.Ref.Structure == B.Ref.Structure || !Supplies(A.Kind) || !Accepts(B.Kind))
 				continue;
 			// Two depots side by side would only pass items back and forth.
@@ -179,16 +214,19 @@ void FFactory::Relink(const FStructureSet& Structures)
 			if (Across <= DockAcross && FMath::Abs(Height) <= DockHeight && A.Normal.Dot(B.Normal) <= -0.8)
 				LinkList.Add({A.Ref, B.Ref});
 		}
+	}
 }
 
 FFactoryNode* FFactory::Find(uint32 Id)
 {
-	return Items.FindByPredicate([Id](const FFactoryNode& N) { return N.Id == Id; });
+	const int32* Index = ById.Find(Id);
+	return Index != nullptr ? &Items[*Index] : nullptr;
 }
 
 const FFactoryNode* FFactory::Find(uint32 Id) const
 {
-	return Items.FindByPredicate([Id](const FFactoryNode& N) { return N.Id == Id; });
+	const int32* Index = ById.Find(Id);
+	return Index != nullptr ? &Items[*Index] : nullptr;
 }
 
 bool FFactory::IsLinked(const FPortRef& From, const FPortRef& To) const
@@ -419,6 +457,11 @@ void FFactory::Serialize(FArchive& Ar)
 	int32 Version = 1;
 	int32 Num = Items.Num();
 	Ar << Version << Num;
+	ON_SCOPE_EXIT
+	{
+		if (Ar.IsLoading())
+			RebuildIndex();
+	};
 	if (Ar.IsLoading())
 	{
 		if (Ar.IsError() || Version != 1 || Num < 0 || Num > 100000 || int64(Num) * 30 > Ar.TotalSize() - Ar.Tell())

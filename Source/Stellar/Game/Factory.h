@@ -158,7 +158,10 @@ private:
 	FInventory* PortInventory(const FPortRef& Port, EPortKind& OutKind);
 	int32 MoveInto(FInventory& From, FFactoryNode& To, EPortKind ToKind, EItemType Item, int32 Amount);
 	static FFactoryNode MakeNode(uint32 Id, EStructureType Type);
+	void RebuildIndex();
 
 	TArray<FFactoryNode> Items;
 	TArray<FPortLink> LinkList;
+	/** Derived, never saved: node ID to index in Items. */
+	TMap<uint32, int32> ById;
 };

@@ -67,12 +67,35 @@ public:
 	/** Whether a footprint at Position would overlap an existing structure. */
 	bool Overlaps(EStructureType Type, const FVector3d& Position, const FVector3d& Forward) const;
 
+	/** Visits, in insertion order, every structure whose origin lies within Radius of Center on
+	 * each axis (a box, so a superset of the ball). Callers apply their own exact test. */
+	void ForEachNear(const FVector3d& Center, double Radius, TFunctionRef<void(const FStructure&)> Visit) const;
+	/** The nearest structure of Type whose origin is closer than Radius to P (the first on ties). */
+	const FStructure* Nearest(EStructureType Type, const FVector3d& P, double Radius) const;
+	/** Furthest any part of a structure (its solids, or the region At tests) reaches from its origin. */
+	static double MaxReach();
+	/** Off: every spatial query scans the whole list in order (the brute-force reference tests compare against). */
+	void SetSpatialIndex(bool bOn) { bSpatialIndex = bOn; }
+
 	const TArray<FStructure>& All() const { return Items; }
 	void Serialize(FArchive& Ar);
 
 private:
+	/** Edge of the spatial hash's cubic cells (metres, planet frame). */
+	static constexpr double CellSize = 16.0;
+	static FIntVector CellOf(const FVector3d& P);
+	/** Indices into Items of the structures whose origin is within the box, ascending. */
+	void Near(const FVector3d& Center, double Radius, TArray<int32>& Out) const;
+	void RebuildIndex();
+	void IndexAdd(int32 Index);
+
 	TArray<FStructure> Items;
 	uint32 NextId = 1;
+	/** Derived, never saved: structure ID to index in Items, and hash cell to the indices of the
+	 * structures whose origin lies in it. */
+	TMap<uint32, int32> ById;
+	TMap<FIntVector, TArray<int32>> Cells;
+	bool bSpatialIndex = true;
 };
 
 /** Why a placement is (in)valid, for the preview and the HUD. */
