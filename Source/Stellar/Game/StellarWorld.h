@@ -9,6 +9,7 @@ class APlanetTerrainActor;
 class AStructuresActor;
 class ARockScatter;
 class UPostProcessComponent;
+class UExponentialHeightFogComponent;
 class UVolumetricCloudComponent;
 class UDirectionalLightComponent;
 class USkyAtmosphereComponent;
@@ -117,6 +118,8 @@ class STELLAR_API AStellarWorld : public AActor
 	void ChooseSite();
 	void PlaceStandIns();
 	void AddDust(USceneComponent *Parent, double Scale);
+	/** Fade the site's dust haze with the camera's altitude and distance from the site. */
+	void UpdateHaze();
 	USceneComponent *Group(double Forward, double Side, float YawDeg, double Sink = 0.05);
 
 	UPROPERTY(VisibleAnywhere)
@@ -136,6 +139,10 @@ class STELLAR_API AStellarWorld : public AActor
 
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UPostProcessComponent> PostProcess;
+
+	/** Low dust haze over the site region (see UpdateHaze for why it is regional). */
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UExponentialHeightFogComponent> Haze;
 
 	UPROPERTY(Transient)
 	TObjectPtr<AStructuresActor> Structures;
@@ -171,6 +178,8 @@ class STELLAR_API AStellarWorld : public AActor
 
 	bool bBuilt = false;
 	bool bSkyDirty = true;
+	/** The haze weight last applied (0 none, 1 full), so fog parameters change only when it moves. */
+	float HazeWeight = -1.f;
 	double SunElevationDeg = 17, SunAzimuthDeg = 65;
 	bool bTestSite = false;
 	FTestSitePlan TestSite;

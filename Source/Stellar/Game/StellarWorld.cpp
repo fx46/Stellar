@@ -5,6 +5,9 @@
 #include "Game/Structures.h"
 #include "Game/StandIns.h"
 #include "Components/PostProcessComponent.h"
+#include "Components/ExponentialHeightFogComponent.h"
+#include "Camera/PlayerCameraManager.h"
+#include "GameFramework/PlayerController.h"
 #include "Components/VolumetricCloudComponent.h"
 #include "Misc/CommandLine.h"
 #include "Misc/Parse.h"
@@ -23,6 +26,11 @@ using Stellar::UU;
 
 namespace
 {
+	// The site's dust haze (moodboard images 9-11, 14, 22: machines fading into ochre air).
+	constexpr float HazeDensity = 0.016f;
+	/** Unreal's falloff is per 1000 uu: 0.035 is a scale height of about 1000 / 0.035 cm = 285 m,
+	 * dense along the plain and thin enough overhead that the sky keeps its colour. */
+	constexpr float HazeFalloff = 0.035f;
 
 	void Tangents(const FVector3d &Up, FVector3d &North, FVector3d &East)
 	{
@@ -67,6 +75,9 @@ AStellarWorld::AStellarWorld()
 	SkyLight->SetMobility(EComponentMobility::Movable);
 	SkyLight->bRealTimeCapture = false; // recapture on explicit lighting changes, not every frame
 	SkyLight->SetIntensity(1.f);
+	// The sky light reaches volumetric fog unshadowed, so it would make cavern air glow; the haze
+	// takes its outdoor ambient from the height fog's own inscattering instead.
+	SkyLight->SetVolumetricScatteringIntensity(0.f);
 
 	// Clouds over the plain: scale cues kilometres up (milestone 0 step 4).
 	Clouds = CreateDefaultSubobject<UVolumetricCloudComponent>(TEXT("Clouds"));
@@ -86,6 +97,46 @@ AStellarWorld::AStellarWorld()
 	S.AutoExposureMinBrightness = 0.3f;
 	S.AutoExposureMaxBrightness = 4.f;
 	S.AutoExposureBias = -0.3f;
+
+	// A restrained grade toward the moodboard's gritty photographs: slightly warm highlights and
+	// shadows, a touch less saturation and more contrast, grain and vignette. Nothing stylised; the light and the materials carry the look.
+	S.bOverride_ColorGainHighlights = true;
+	S.ColorGainHighlights = FVector4(1.03f, 1.0f, 0.95f, 1.f);
+	// Warm the shadows by tint, not offset: an offset would lift cavern black.
+	S.bOverride_ColorGainShadows = true;
+	S.ColorGainShadows = FVector4(1.02f, 1.f, 0.96f, 1.f);
+	S.bOverride_ColorSaturation = true;
+	S.ColorSaturation = FVector4(1.f, 1.f, 1.f, 0.92f);
+	S.bOverride_ColorContrast = true;
+	S.ColorContrast = FVector4(1.f, 1.f, 1.f, 1.04f);
+	S.bOverride_VignetteIntensity = true;
+	S.VignetteIntensity = 0.45f;
+	S.bOverride_FilmGrainIntensity = true;
+	S.FilmGrainIntensity = 0.12f;
+
+	// Dust haze. Height fog is planar in world Z: with the site at the world origin and its up
+	// along +Z it only describes the air near the site (a few tens of kilometres; beyond that the
+	// planet curves away under the plane and the "up" it assumes is wrong). UpdateHaze fades it
+	// out with altitude and distance from the site; the sky atmosphere's aerial perspective,
+	// which follows the planet, carries the haze everywhere else.
+	Haze = CreateDefaultSubobject<UExponentialHeightFogComponent>(TEXT("DustHaze"));
+	Haze->SetupAttachment(Root);
+	Haze->SetFogDensity(HazeDensity);
+	Haze->SetFogHeightFalloff(HazeFalloff);
+	Haze->SetFogMaxOpacity(0.85f);
+	Haze->SetStartDistance(20.f * float(UU));
+	Haze->SetFogInscatteringColor(FLinearColor(0.42f, 0.30f, 0.19f));
+	// Sun-facing glow through the dust (golden hour, image 14).
+	Haze->SetDirectionalInscatteringExponent(6.f);
+	Haze->SetDirectionalInscatteringStartDistance(200.f * float(UU));
+	Haze->SetDirectionalInscatteringColor(FLinearColor(0.55f, 0.36f, 0.16f));
+	// Volumetric dust near the camera: sun shafts between machine legs and through the
+	// megastructure's openings. Forward scattering, warm albedo, modest extinction.
+	Haze->SetVolumetricFog(true);
+	Haze->SetVolumetricFogScatteringDistribution(0.55f);
+	Haze->SetVolumetricFogAlbedo(FColor(255, 222, 180));
+	Haze->SetVolumetricFogExtinctionScale(1.f);
+	Haze->SetVolumetricFogDistance(600.f * float(UU));
 }
 
 AStellarWorld *AStellarWorld::Get(UWorld *World)
@@ -384,6 +435,33 @@ void AStellarWorld::Tick(float DeltaSeconds)
 		SkyLight->RecaptureSky();
 		bSkyDirty = false;
 	}
+	UpdateHaze();
+}
+
+void AStellarWorld::UpdateHaze()
+{
+	if (Haze == nullptr || Terrain == nullptr || !Terrain->IsInitialized())
+		return;
+	const APlayerController *PC = GetWorld() != nullptr ? GetWorld()->GetFirstPlayerController() : nullptr;
+	if (PC == nullptr || PC->PlayerCameraManager == nullptr)
+		return;
+	const FVector3d Cam = Terrain->WorldToPlanet(PC->PlayerCameraManager->GetCameraLocation());
+	const double R = Terrain->RadiusMeters;
+	const double Altitude = Cam.Length() - (R + SiteHeight);
+	const double FromSite = R * FMath::Acos(FMath::Clamp(Cam.GetSafeNormal().Dot(SiteUp), -1.0, 1.0));
+	// Underground (below the untouched ground: a cavern, a shaft) the sunlit dust would wash the
+	// dark out, and the helmet lamp is meant to be the only light.
+	const double Ground = Terrain->GetTerrain().Field.Height(Cam.GetSafeNormal());
+	const double Depth = (R + Ground) - Cam.Length();
+	// Full haze within 6 km of the site and below 1.5 km; gone by 20 km away or 6 km up.
+	const float W = float((1.0 - FMath::SmoothStep(6000.0, 20000.0, FromSite)) * (1.0 - FMath::SmoothStep(1500.0, 6000.0, Altitude)) *
+						  (1.0 - FMath::SmoothStep(2.0, 8.0, Depth)));
+	if (FMath::Abs(W - HazeWeight) < 0.01f && !(W == 0.f && HazeWeight != 0.f) && !(W == 1.f && HazeWeight != 1.f))
+		return;
+	HazeWeight = W;
+	Haze->SetVisibility(W > 0.f);
+	Haze->SetFogDensity(HazeDensity * W);
+	Haze->SetVolumetricFog(W > 0.5f);
 }
 void AStellarWorld::AddDust(USceneComponent *Parent, double Scale)
 {
