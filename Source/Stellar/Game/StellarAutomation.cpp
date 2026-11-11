@@ -2,6 +2,7 @@
 #include "Stellar.h"
 #include "Game/StellarWorld.h"
 #include "Game/Structures.h"
+#include "Game/Factory.h"
 #include "Player/AstronautPawn.h"
 #include "Terrain/PlanetTerrainActor.h"
 
@@ -296,6 +297,31 @@ void AStellarAutomation::BuildShots()
 	Steps.Add(WaitIdle(4));
 	Steps.Add(Shot(TEXT("10_cavern_copper_in_basalt")));
 	Steps.Add(Do([P]() { P()->SetLampOn(false); }));
+
+	// Milestone 1's chain: ore depot -> refinery -> ingot depot, docked. Ore is put in the first
+	// depot directly here (the player mines and carries it), then the chain runs on its own.
+	Steps.Add(Do([P, W, S]() {
+		AStructuresActor *St = W->GetStructures();
+		for (const FStructure &Item : St->GetSet().All())
+			if (Item.Type == EStructureType::Depot && FVector3d::Dist(Item.Position, S.At(28, 15, 0)) < 3)
+				if (FFactoryNode *N = St->GetFactory().Find(Item.Id))
+					N->Input.Add(EItemType::IronOre, 60);
+		P()->DirectFreeCam(S.At(2, 32, 7), S.At(22, 15, 2));
+	}));
+	Steps.Add(WaitIdle(12));
+	Steps.Add(Do([W]() {
+		const FFactory &F = W->GetStructures()->GetFactory();
+		int32 Ingots = 0;
+		bool bWorking = false;
+		for (const FFactoryNode &N : F.Nodes())
+		{
+			Ingots += N.Input.Count(EItemType::IronIngot) + N.Output.Count(EItemType::IronIngot);
+			bWorking |= N.Status == EMachineStatus::Working;
+		}
+		UE_LOG(LogStellar, Display, TEXT("Refinery chain: %d links, %d ingots made, %s"), F.Links().Num(), Ingots,
+			   bWorking ? TEXT("working") : TEXT("not working"));
+	}));
+	Steps.Add(Shot(TEXT("11_refinery_chain")));
 }
 
 // ---------------- the technical gate ----------------

@@ -210,6 +210,8 @@ class STELLAR_API AAstronautPawn : public APawn
 	void UpdateTool(APlayerController *PC, double Dt);
 	void UpdateBuild(APlayerController *PC, const FVector3d &Hit, bool bHit, bool bInReachToPlace);
 	void UpdateInspect(const FVector3d &Hit, bool bHit);
+	/** Walking: the depot or machine in front of the astronaut, and E / Shift+E to deliver or collect. */
+	void UpdateInteract(APlayerController *PC);
 	void UpdateCamera(double Dt);
 	void DrawCursor(const FVector3d &Center, const FVector3d &Normal, double Radius, double Progress, bool bReady);
 	void HideCursor();

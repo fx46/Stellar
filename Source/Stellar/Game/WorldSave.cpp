@@ -48,6 +48,7 @@ bool StellarSave::Write(const FString &Path, const FWorldSaveContext &Context, F
 		Copy.Serialize(A);
 	});
 	Section(Tag("STRC"), [&Data](FArchive &A) { Data.Structures.Serialize(A); });
+	Section(Tag("FCTY"), [&Data](FArchive &A) { Data.Factory.Serialize(A); });
 
 	Section(Tag("SITE"), [&Data](FArchive &A) {
 		bool bSite = Data.bSite;
@@ -121,6 +122,7 @@ static bool ReadOneSave(const FString &Path, const FWorldSaveContext &Context, F
 	FMiningCredit NewCredit;
 	TSharedRef<FTerrainEdits> NewEdits = MakeShared<FTerrainEdits>(Context.Spacing);
 	FStructureSet NewStructures;
+	FFactory NewFactory;
 	bool bSite = false;
 	TSet<uint32> Seen;
 	auto ReadPlayer = [&](FArchive &A) { A << Position << NewHeading << NewPitch << Power << bGod << Pace << Brush; };
@@ -179,6 +181,8 @@ static bool ReadOneSave(const FString &Path, const FWorldSaveContext &Context, F
 			{
 				NewStructures.Serialize(Section);
 			}
+			else if (Id == Tag("FCTY"))
+				NewFactory.Serialize(Section); // optional: saves before milestone 1 have none
 			else if (Id == Tag("SITE"))
 				Section << bSite;
 			else
@@ -204,7 +208,7 @@ static bool ReadOneSave(const FString &Path, const FWorldSaveContext &Context, F
 	if (Ar.IsError() || Position.ContainsNaN() || NewHeading.ContainsNaN() || !FMath::IsFinite(Power) || !FMath::IsFinite(NewPitch) ||
 		FMath::Abs(NewPitch) > 1.56 || NewHeading.IsNearlyZero() || Position.Length() < Context.Radius * 0.5 || Position.Length() > 1e12 ||
 		Power < 0 || Power > FSuit::MaxPower || !FMath::IsFinite(Pace) || Pace <= 0 || !FMath::IsFinite(Brush) || Brush <= 0 || Brush > 1000 ||
-		!FMath::IsNearlyEqual(NewEdits->GetSpacing(), Context.Spacing))
+		!FMath::IsNearlyEqual(NewEdits->GetSpacing(), Context.Spacing) || !NewFactory.MatchesStructures(NewStructures))
 	{
 		OutError = TEXT("Save is damaged");
 		return false;
@@ -222,6 +226,7 @@ static bool ReadOneSave(const FString &Path, const FWorldSaveContext &Context, F
 	Out.Credit = NewCredit;
 	Out.Edits = NewEdits;
 	Out.Structures = MoveTemp(NewStructures);
+	Out.Factory = MoveTemp(NewFactory);
 	return true;
 }
 FWorldSaveResult StellarSave::Read(const FString &Path, const FWorldSaveContext &Context)

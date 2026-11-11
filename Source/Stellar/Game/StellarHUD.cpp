@@ -2,6 +2,7 @@
 #include "Player/AstronautPawn.h"
 #include "Game/StellarWorld.h"
 #include "Game/Structures.h"
+#include "Game/Factory.h"
 #include "Terrain/PlanetTerrainActor.h"
 
 #include "Terrain/RockScatter.h"
@@ -73,7 +74,7 @@ void AStellarHUD::DrawHUD()
 		const FPlacementCheck& C = P->GetPlacement();
 		Line(P->IsSnapping() ? TEXT("SNAP ON: pads 8 m, other structures 1 m, rotation 15 deg") : TEXT("SNAP OFF: free placement"), Cx - 170, By,
 			 FLinearColor(0.7f, 0.8f, 0.7f));
-		Line(FString::Printf(TEXT("BUILD  %s   (1 pad  2 depot  3 beacon,  R / wheel rotate)"), FStructureSet::NameOf(P->GetBuildType())), Cx - 170, By,
+		Line(FString::Printf(TEXT("BUILD  %s   (1 pad  2 depot  3 beacon  4 refinery,  R / wheel rotate)"), FStructureSet::NameOf(P->GetBuildType())), Cx - 170, By,
 			FLinearColor(0.95f, 0.8f, 0.4f));
 		Line(P->HasPlacementTarget() ? (C.bValid ? TEXT("LMB place - ") : TEXT("blocked - ")) + C.Reason : FString(TEXT("aim at the ground")),
 			Cx - 170, By, C.bValid ? FLinearColor(0.6f, 1.f, 0.6f) : FLinearColor(1.f, 0.5f, 0.35f));
@@ -153,6 +154,17 @@ void AStellarHUD::DrawHUD()
 	Line(FString::Printf(TEXT("POCKETS %d / %d"), Inv.Total(), Inv.Capacity), Wd - 200, Iy);
 	for (const TPair<EItemType, int32>& Pair : Inv.Contents())
 		Line(FString::Printf(TEXT("%4d  %s"), Pair.Value, Items::NameOf(Pair.Key)), Wd - 200, Iy, FLinearColor(0.85f, 0.85f, 0.85f));
+
+	// The planning view sees the whole site's stock. It is visibility only: machines take nothing
+	// from it, every item still has to reach a machine's input port.
+	if (Mode == EViewMode::Planning && W != nullptr)
+	{
+		const FInventory Stock = W->GetStructures()->GetFactory().Aggregate();
+		Iy += 8;
+		Line(FString::Printf(TEXT("SITE STOCK %d  (view only)"), Stock.Total()), Wd - 200, Iy, FLinearColor(0.95f, 0.8f, 0.4f));
+		for (const TPair<EItemType, int32>& Pair : Stock.Contents())
+			Line(FString::Printf(TEXT("%4d  %s"), Pair.Value, Items::NameOf(Pair.Key)), Wd - 200, Iy, FLinearColor(0.85f, 0.8f, 0.7f));
+	}
 
 	// Toasts, above the bottom panel.
 	float Ty = H - 110 - 16.f * P->GetToasts().Num();

@@ -208,6 +208,12 @@ def custom(m,inputs,code,outputs):
     for name,node in inputs.items(): link(node,e,name)
     return e
 
+def rt_switch(m,full,cheap,out=""):
+    """Full material on screen, the cheap input for ray-traced hits."""
+    e=expr(m,unreal.MaterialExpressionRayTracingQualitySwitch)
+    link(full,e,"Normal",out);link(cheap,e,"RayTraced")
+    return e
+
 
 def terrain(stone,stone_n,sand,sand_n,instanced=False):
     m=material("M_Rock" if instanced else "M_TerrainHQ")
@@ -262,10 +268,12 @@ float band=.92+.08*sin(h*9+.8*sin(P.x*.6));
 float modulation=lerp(1,.77+packed.r*.48,fade);
 return Tint.rgb*modulation*lerp(1,band,rock*fade*.55);
 """,[("DetailNormal",unreal.CustomMaterialOutputType.CMOT_FLOAT3),("Roughness",unreal.CustomMaterialOutputType.CMOT_FLOAT1)])
-    MEL.connect_material_property(node,"",unreal.MaterialProperty.MP_BASE_COLOR)
     world_n=expr(m,unreal.MaterialExpressionTransform);world_n.set_editor_property("transform_source_type",unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL);world_n.set_editor_property("transform_type",unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD);link(node,world_n,out="DetailNormal")
-    MEL.connect_material_property(world_n,"",unreal.MaterialProperty.MP_NORMAL)
-    MEL.connect_material_property(node,"Roughness",unreal.MaterialProperty.MP_ROUGHNESS)
+    # Ray hits (Lumen hit lighting) skip the triplanar detail: no derivatives exist there, and the
+    # bounce only needs the tint, the smooth normal and a flat roughness.
+    MEL.connect_material_property(rt_switch(m,node,color),"",unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(rt_switch(m,world_n,normal),"",unreal.MaterialProperty.MP_NORMAL)
+    MEL.connect_material_property(rt_switch(m,node,scalar(m,"RayRoughness",.9),"Roughness"),"",unreal.MaterialProperty.MP_ROUGHNESS)
     MEL.connect_material_property(scalar(m,"Specular",.28),"",unreal.MaterialProperty.MP_SPECULAR)
     MEL.layout_material_expressions(m);MEL.recompile_material(m);ASSETS.save_loaded_asset(m)
 

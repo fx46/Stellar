@@ -1,6 +1,7 @@
 #include "Game/Structures.h"
 #include "Stellar.h"
 #include "Game/StellarWorld.h"
+#include "Game/Factory.h"
 #include "Terrain/PlanetTerrainActor.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -25,6 +26,14 @@ namespace
 			Visit(FVector3d(0, 0, 3.2), FVector3d(0.09, 0.09, 3));
 			Visit(FVector3d(0, 0, 6.35), FVector3d(0.15));
 		}
+		else if (Type == EStructureType::Refinery)
+		{
+			Visit(FVector3d(0, 0, -0.2), FVector3d(4, 2.5, 0.5));		 // plinth, exactly the footprint
+			Visit(FVector3d(-0.5, 0, 2.2), FVector3d(3, 2.2, 1.9));	 // furnace hall
+			Visit(FVector3d(-1.5, 0.9, 4.6), FVector3d(0.6, 0.6, 2.5)); // stack
+			Visit(FVector3d(-3.7, 0, 1.3), FVector3d(0.3, 1.2, 0.9));	 // input hopper (back)
+			Visit(FVector3d(3.2, 0, 1.0), FVector3d(0.8, 1.0, 0.6));	 // output chute (front)
+		}
 	}
 	FVector3d Local(const FStructure& S, const FVector3d& P)
 	{
@@ -42,6 +51,7 @@ const TCHAR* FStructureSet::NameOf(EStructureType Type)
 	case EStructureType::FoundationPad: return TEXT("Foundation pad");
 	case EStructureType::Depot: return TEXT("Depot");
 	case EStructureType::Beacon: return TEXT("Survey beacon");
+	case EStructureType::Refinery: return TEXT("Refinery");
 	default: return TEXT("?");
 	}
 }
@@ -53,8 +63,14 @@ FVector3d FStructureSet::HalfSize(EStructureType Type)
 	case EStructureType::FoundationPad: return FVector3d(4, 4, 0.6);
 	case EStructureType::Depot: return FVector3d(3, 3, 4.2);
 	case EStructureType::Beacon: return FVector3d(0.5, 0.5, 6.5);
+	case EStructureType::Refinery: return FVector3d(4, 2.5, 3.6);
 	default: return FVector3d(1, 1, 1);
 	}
+}
+
+double FStructureSet::Lift(EStructureType Type)
+{
+	return Type == EStructureType::Depot || Type == EStructureType::Refinery ? 0.7 : 0.0;
 }
 
 uint32 FStructureSet::Add(EStructureType Type, const FVector3d& Position, const FVector3d& Up, const FVector3d& Forward, int32 BodyId)
@@ -75,6 +91,17 @@ uint32 FStructureSet::Add(EStructureType Type, const FVector3d& Position, const 
 bool FStructureSet::Remove(uint32 Id)
 {
 	return Items.RemoveAll([Id](const FStructure& S) { return S.Id == Id; }) > 0;
+}
+
+bool FStructureSet::Relocate(uint32 Id, const FVector3d& Position, const FVector3d& Up, const FVector3d& Forward)
+{
+	FStructure* S = Items.FindByPredicate([Id](const FStructure& Item) { return Item.Id == Id; });
+	if (S == nullptr)
+		return false;
+	S->Position = Position;
+	S->Up = Up.GetSafeNormal();
+	S->Forward = (Forward - S->Up * Forward.Dot(S->Up)).GetSafeNormal();
+	return true;
 }
 
 const FStructure* FStructureSet::Find(uint32 Id) const
@@ -276,8 +303,9 @@ void FStructureSet::Serialize(FArchive& Ar)
 
 AStructuresActor::AStructuresActor()
 {
-	PrimaryActorTick.bCanEverTick = false;
+	PrimaryActorTick.bCanEverTick = true;
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
+	Factory = MakeShared<FFactory>();
 	Root->SetMobility(EComponentMobility::Movable);
 	RootComponent = Root;
 }
@@ -298,9 +326,13 @@ void AStructuresActor::Setup(AStellarWorld* InWorld, APlanetTerrainActor* InTerr
 	GhostValid = Planet->GhostMaterial(FLinearColor(0.2f, 0.9f, 0.4f));
 	GhostInvalid = Planet->GhostMaterial(FLinearColor(1.f, 0.25f, 0.2f));
 	Selected = Planet->GhostMaterial(FLinearColor(0.3f, 0.7f, 1.f));
+	// Machine status lights: green working, amber starved or blocked, red with no supply connected.
+	LampWorking = Planet->SolidMaterial(Lin(90, 255, 120), 0.5f, 0.f, 40.f);
+	LampStarved = Planet->SolidMaterial(Lin(255, 170, 40), 0.5f, 0.f, 40.f);
+	LampDisconnected = Planet->SolidMaterial(Lin(255, 50, 30), 0.5f, 0.f, 40.f);
 }
 
-void AStructuresActor::Box(USceneComponent* Parent, UMaterialInterface* M, const FVector& Center, const FVector& Size)
+UStaticMeshComponent* AStructuresActor::Box(USceneComponent* Parent, UMaterialInterface* M, const FVector& Center, const FVector& Size)
 {
 	UStaticMeshComponent* C = NewObject<UStaticMeshComponent>(this);
 	C->SetMobility(EComponentMobility::Movable);
@@ -311,10 +343,12 @@ void AStructuresActor::Box(USceneComponent* Parent, UMaterialInterface* M, const
 	C->SetRelativeLocation(Center * UU);
 	C->SetRelativeScale3D(Size);
 	C->RegisterComponent();
+	return C;
 }
 
 USceneComponent* AStructuresActor::Build(EStructureType Type, UMaterialInterface* Override)
 {
+	BuiltLamp = nullptr;
 	USceneComponent* Node = NewObject<USceneComponent>(this);
 	Node->SetMobility(EComponentMobility::Movable);
 	Node->SetupAttachment(Root);
@@ -345,6 +379,24 @@ USceneComponent* AStructuresActor::Build(EStructureType Type, UMaterialInterface
 		Box(Node, M(Accent), FVector(0, 0, 5.0), FVector(0.2, 0.9, 0.6));
 		Box(Node, M(Lamp), FVector(0, 0, 6.35), FVector(0.3, 0.3, 0.3));
 		break;
+	case EStructureType::Refinery:
+		Box(Node, M(ConcreteDark), FVector(0, 0, -0.2), FVector(8, 5, 1.0));
+		Box(Node, M(Concrete), FVector(-0.5, 0, 2.2), FVector(6, 4.4, 3.8));
+		Box(Node, M(Accent), FVector(-0.5, 0, 3.6), FVector(6.04, 4.44, 0.3));
+		Box(Node, M(Steel), FVector(-1.5, 0.9, 4.6), FVector(1.2, 1.2, 5.0));
+		Box(Node, M(Accent), FVector(-1.5, 0.9, 7.0), FVector(1.3, 1.3, 0.2));
+		Box(Node, M(Accent), FVector(-3.7, 0, 1.3), FVector(0.6, 2.4, 1.8)); // input hopper
+		Box(Node, M(Steel), FVector(3.2, 0, 1.0), FVector(1.6, 2.0, 1.2));	  // output chute
+		Box(Node, M(Lamp), FVector(2.52, 0, 2.3), FVector(0.04, 1.6, 0.5));  // furnace window
+		for (const double Y : {-2.22, 2.22})
+		{
+			Box(Node, M(Lamp), FVector(0.4, Y, 1.5), FVector(3.0, 0.04, 0.22));		   // furnace slit, both long sides
+			Box(Node, M(Steel), FVector(-2.6, Y * 1.03, 2.6), FVector(0.35, 0.3, 3.4)); // riser pipe
+		}
+		Box(Node, M(Steel), FVector(1.6, 0, 4.2), FVector(0.9, 0.9, 0.2));
+		// The status light on the roof, visible from every side and from the planning view.
+		BuiltLamp = Box(Node, M(LampDisconnected), FVector(1.6, 0, 4.5), FVector(0.6, 0.6, 0.4));
+		break;
 	default:
 		break;
 	}
@@ -373,7 +425,8 @@ FPlacementCheck AStructuresActor::Check(EStructureType Type, const FVector3d& Po
 	for (int32 I = -1; I <= 1; I++)
 		for (int32 J = -1; J <= 1; J++)
 		{
-			const FVector3d Column = Point + R.Forward * (I * Half.X) + Side * (J * Half.Y);
+			// Inset slightly, so a neighbour's plinth lip does not count as this footprint's ground.
+			const FVector3d Column = Point + R.Forward * (I * Half.X * 0.9) + Side * (J * Half.Y * 0.9);
 			// Rise through open air only (a cave's roof must not count as the ground), then trace down.
 			double Rise = 0;
 			while (Rise < 12.0 && Density(Column + R.Up * Rise) < 0)
@@ -424,7 +477,7 @@ FPlacementCheck AStructuresActor::Check(EStructureType Type, const FVector3d& Po
 	}
 	if (Type != EStructureType::Beacon && Uneven > 1.2)
 		R.Reason = FString::Printf(TEXT("ground uneven by %.1f m - grade it first (Ctrl+RMB)"), Uneven);
-	else if (Set.Overlaps(Type, R.Position + R.Up * (Type == EStructureType::Depot ? 0.7 : 0.0), R.Forward))
+	else if (Set.Overlaps(Type, R.Position + R.Up * FStructureSet::Lift(Type), R.Forward))
 		R.Reason = TEXT("overlaps another structure");
 	else
 	{
@@ -438,18 +491,26 @@ uint32 AStructuresActor::Place(const FPlacementCheck& Where, EStructureType Type
 {
 	if (!Where.bValid)
 		return 0;
-	const FVector3d Position = Where.Position + Where.Up * (Type == EStructureType::Depot ? 0.7 : 0.0);
+	const FVector3d Position = Where.Position + Where.Up * FStructureSet::Lift(Type);
 	const uint32 Id = Set.Add(Type, Position, Where.Up, Where.Forward);
 	USceneComponent* C = Build(Type, nullptr);
+	if (BuiltLamp != nullptr)
+		StatusLamps.Add(Id, BuiltLamp);
 	PlaceComponent(C, Position, Where.Up, Where.Forward);
 	Visuals.Add(Id, C);
+	Factory->Sync(Set);
 	return Id;
 }
 
 bool AStructuresActor::Remove(uint32 Id)
 {
+	if (const FFactoryNode* N = Factory->Find(Id); N != nullptr && N->Holds() > 0)
+		return false;
 	if (!Set.Remove(Id))
 		return false;
+	Factory->Sync(Set);
+	StatusLamps.Remove(Id);
+	ShownStatus.Remove(Id);
 	if (TObjectPtr<USceneComponent>* C = Visuals.Find(Id))
 	{
 		TArray<USceneComponent*> Parts;
@@ -475,13 +536,57 @@ void AStructuresActor::Rebuild()
 		Pair.Value->DestroyComponent();
 	}
 	Visuals.Reset();
+	StatusLamps.Reset();
+	ShownStatus.Reset();
 	for (const FStructure& S : Set.All())
 	{
 		USceneComponent* C = Build(S.Type, nullptr);
+		if (BuiltLamp != nullptr)
+			StatusLamps.Add(S.Id, BuiltLamp);
 		PlaceComponent(C, S.Position, S.Up, S.Forward);
 		Visuals.Add(S.Id, C);
 	}
+	Factory->Sync(Set);
 	Highlight(0);
+}
+
+void AStructuresActor::Restore(FStructureSet&& InSet, FFactory&& InFactory)
+{
+	Set = MoveTemp(InSet);
+	*Factory = MoveTemp(InFactory);
+	FactoryClock = 0;
+	Rebuild();
+}
+
+void AStructuresActor::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+	constexpr double Step = 0.1;
+	FactoryClock = FMath::Min(FactoryClock + DeltaSeconds, 1.0);
+	while (FactoryClock >= Step)
+	{
+		Factory->Tick(Step);
+		FactoryClock -= Step;
+	}
+	UpdateStatusLamps();
+}
+
+void AStructuresActor::UpdateStatusLamps()
+{
+	for (TPair<uint32, TObjectPtr<UStaticMeshComponent>>& Pair : StatusLamps)
+	{
+		const FFactoryNode* N = Factory->Find(Pair.Key);
+		if (N == nullptr || Pair.Value == nullptr)
+			continue;
+		const uint8 Status = uint8(N->Status);
+		if (const uint8* Shown = ShownStatus.Find(Pair.Key); Shown != nullptr && *Shown == Status)
+			continue;
+		ShownStatus.Add(Pair.Key, Status);
+		UMaterialInterface* M = N->Status == EMachineStatus::Working		 ? LampWorking.Get()
+								: N->Status == EMachineStatus::Disconnected ? LampDisconnected.Get()
+																			: LampStarved.Get();
+		Pair.Value->SetMaterial(0, M);
+	}
 }
 
 void AStructuresActor::ShowPreview(EStructureType Type, const FPlacementCheck& Where)
@@ -498,7 +603,7 @@ void AStructuresActor::ShowPreview(EStructureType Type, const FPlacementCheck& W
 		const bool bShow = I / 2 == int32(Type) && (I % 2 == 0) == Where.bValid;
 		Previews[I]->SetVisibility(bShow, true);
 		if (bShow)
-			PlaceComponent(Previews[I], Where.Position + Where.Up * (Type == EStructureType::Depot ? 0.7 : 0.0), Where.Up, Where.Forward);
+			PlaceComponent(Previews[I], Where.Position + Where.Up * FStructureSet::Lift(Type), Where.Up, Where.Forward);
 	}
 }
 

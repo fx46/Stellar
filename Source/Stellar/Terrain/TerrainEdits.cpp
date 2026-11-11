@@ -9,7 +9,7 @@ namespace
 	 * narrow band): deeper changes are never read by a mesh. */
 	constexpr double CsgBand = 2.0;
 
-	double SmoothStep(double A, double B, double V)
+	double EditSmoothStep(double A, double B, double V)
 	{
 		const double T = FMath::Clamp((V - A) / (B - A), 0.0, 1.0);
 		return T * T * (3.0 - 2.0 * T);
@@ -100,8 +100,8 @@ double FEditOp::Apply(double D, const FVector3d& P) const
 		// (no mesh reads them), so grading stores only bricks near the old or new surface.
 		if (FMath::Min(FMath::Abs(D), FMath::Abs(H)) > CsgBand + 1 && (D < 0) == (H < 0))
 			return D;
-		const double W = (1 - SmoothStep(HalfLength - Blend, HalfLength, A)) * (1 - SmoothStep(HalfWidth - Blend, HalfWidth, S))
-			* (1 - SmoothStep(HalfHeight * 0.6, HalfHeight, FMath::Abs(H)));
+		const double W = (1 - EditSmoothStep(HalfLength - Blend, HalfLength, A)) * (1 - EditSmoothStep(HalfWidth - Blend, HalfWidth, S))
+			* (1 - EditSmoothStep(HalfHeight * 0.6, HalfHeight, FMath::Abs(H)));
 		return W > 0 ? D + W * (H - D) : D;
 	}
 	case EEditKind::Carve:

@@ -161,5 +161,10 @@ FTestSitePlan FTestSitePlan::Build(const FPlanetTerrain& Terrain, const FVector3
 	S.Structures.Add({ EStructureType::Beacon, S.At(10.5, -45, G(10.5, -45)), S.Forward });
 	S.Structures.Add({ EStructureType::Beacon, S.At(-2, -131, Pit - 1), S.Forward });
 	S.Structures.Add({ EStructureType::Depot, S.At(28, 15, 0), -S.Forward });
+	// Milestone 1's first chain, docked port to port: the ore depot above feeds a refinery's
+	// hopper, and the refinery's chute fills an ingot depot. Ore still has to be mined and
+	// carried to the first depot.
+	S.Structures.Add({ EStructureType::Refinery, S.At(21, 15, 0), -S.Forward });
+	S.Structures.Add({ EStructureType::Depot, S.At(14, 15, 0), S.Forward });
 	return S;
 }

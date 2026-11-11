@@ -2,6 +2,7 @@
 #include "CoreMinimal.h"
 #include "Game/Items.h"
 #include "Game/Structures.h"
+#include "Game/Factory.h"
 #include "Terrain/TerrainEdits.h"
 #include "Terrain/PlanetField.h"
 /** Plain immutable/move-only world snapshots. Worker code never accesses an actor or component. */
@@ -14,6 +15,8 @@ struct FWorldSaveData
 	FMiningCredit Credit;
 	TSharedPtr<const FTerrainEdits> Edits;
 	FStructureSet Structures;
+	/** Machine buffers and depot stock; links are rebuilt from the structures. */
+	FFactory Factory;
 };
 struct FWorldSaveContext
 {

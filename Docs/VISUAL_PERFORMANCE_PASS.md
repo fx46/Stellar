@@ -42,6 +42,29 @@ Raw frames/reports/traces remain under `Saved/VisualPass/Before`, `Final`, `Befo
 
 Mesh-distance-field visualization shows static objects but no editable terrain/cavern surface. Runtime procedural terrain does not provide the fields needed by software Lumen, so indirect lighting remains dependent on screen traces and the current direct/sky lighting. Hardware ray tracing was not enabled globally: frequently remeshed terrain needs a separate GPU compatibility and update-cost pass. The helmet lamp remains necessary. Terrain GI is not solved by this pass.
 
+### Hardware ray-traced Lumen trial, 2026-11-10
+
+Procedural mesh components enter the ray tracing scene by default (`r.RayTracing.Geometry.ProceduralMeshes=1`), so the streamed chunks themselves are traced, at whatever octree LOD they are resident. Nanite cannot help here: the Nanite builder is an editor-only module. The terrain has no Lumen cards, so it needs hit lighting (`r.Lumen.HardwareRayTracing.LightingMode=1`). `M_TerrainHQ` and `M_Rock` now route ray hits through a `RayTracingQualitySwitch` (vertex tint, smooth normal, roughness 0.9), skipping the triplanar detail, which needs screen derivatives.
+
+Tested with command-line overrides only; the project config is unchanged:
+`-ini:Engine:[/Script/Engine.RendererSettings]:r.SkinCache.CompileShaders=True,...:r.RayTracing=True,...:r.Lumen.HardwareRayTracing=True,...:r.Lumen.HardwareRayTracing.LightingMode=1` (ray tracing refuses to start without the skin cache shaders).
+
+Visual bench GPU p50 in ms (1600 x 900, RTX 5080):
+
+| View | software Lumen | HWRT, hit lighting | HWRT, terrain excluded | HWRT + cheap hit material |
+|---|---|---|---|---|
+| 01_eye | 2.96 | 3.21 | 3.11 | 3.23 |
+| 02_rock_field | 2.79 | 3.05 | 2.93 | 3.05 |
+| 03_planning | 2.18 | 2.62 | 2.53 | 2.62 |
+| 04_cavern | 2.37 | 2.70 | 2.52 | 2.69 |
+| 06_orbit | 2.61 | 2.72 | 2.74 | 2.74 |
+
+- Cost: +0.1 to +0.45 ms GPU. Tracing the terrain itself is 0.1 to 0.2 ms of that (the "terrain excluded" run). Wall-clock frame times barely move because the frame is CPU-bound.
+- The cheap hit material made no measurable difference in these views. It stays because it is free and keeps derivative-dependent code out of hit shaders.
+- What it buys: with the terrain traced, the sky light that leaked through the rock into the cavern view (lower-left corner) is gone. Excluding the terrain brings the leak back. In the open daylight views the difference is subtle.
+- Remeshing: a clean `-trial` run with HWRT (travel, digging, save and reload) measured whole-trial p50 4.31 / p95 6.10 / p99 7.75 ms against 4.43 / 6.39 / 7.65 ms without it, and passed every check. An earlier HWRT trial was much worse (p95 11.2, p99 17.7 ms, the 25 km stop failing at 16.7 ms). That run was the first on a cold ray tracing shader cache, with another editor process running, and it did not reproduce.
+- Not yet adopted as the project default. Shipping it means adding the four settings above to `DefaultEngine.ini`. GPUs without ray tracing support should fall back to software Lumen, which is today's look; that fallback has not been tested here.
+
 ## Reproduction
 
 Run from `C:\Projects\Stellar`:

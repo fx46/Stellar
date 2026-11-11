@@ -6,6 +6,7 @@
 #include "Player/SculptBrush.h"
 #include "Game/StellarWorld.h"
 #include "Game/Structures.h"
+#include "Game/Factory.h"
 #include "Terrain/PlanetTerrainActor.h"
 
 #include "Camera/CameraComponent.h"
@@ -33,6 +34,8 @@ namespace
 	constexpr double EyeOffset = 0.7; // capsule centre to eye (feet are Radius below the centre)
 	/** How far a structure can be placed from the astronaut in the walking view. */
 	constexpr double BuildReach = 16.0;
+	/** How close the astronaut must be to hand items to, or take them from, a depot or machine. */
+	constexpr double InteractReach = 6.0;
 
 	double Axis(const APlayerController *PC, const FKey &Plus, const FKey &Minus)
 	{
@@ -320,7 +323,7 @@ void AAstronautPawn::HandleInput(APlayerController *PC, float Dt)
 	if (PC->WasInputKeyJustPressed(EKeys::T))
 	{
 		bBuildMode = !bBuildMode;
-		Toast(bBuildMode ? TEXT("Build mode: 1-3 type, R rotate, LMB place, RMB or X remove, T to leave") : TEXT("Build mode off"),
+		Toast(bBuildMode ? TEXT("Build mode: 1-4 type, R rotate, LMB place, RMB or X remove, T to leave") : TEXT("Build mode off"),
 			  FLinearColor(0.85f, 0.75f, 0.4f));
 	}
 	if (bBuildMode && !bCtrl)
@@ -331,6 +334,8 @@ void AAstronautPawn::HandleInput(APlayerController *PC, float Dt)
 			BuildType = EStructureType::Depot;
 		if (PC->WasInputKeyJustPressed(EKeys::Three))
 			BuildType = EStructureType::Beacon;
+		if (PC->WasInputKeyJustPressed(EKeys::Four))
+			BuildType = EStructureType::Refinery;
 		if (PC->WasInputKeyJustPressed(EKeys::R))
 			BuildYawDeg += bShift ? -15 : 15;
 	}
@@ -580,6 +585,8 @@ void AAstronautPawn::UpdateTool(APlayerController *PC, double Dt)
 	}
 
 	UpdateInspect(Hit, bHit);
+	if (Mode == EViewMode::Walk && !bBuildMode)
+		UpdateInteract(PC);
 
 	if (bBuildMode && Mode != EViewMode::FreeCam)
 	{
@@ -725,6 +732,8 @@ void AAstronautPawn::UpdateBuild(APlayerController *PC, const FVector3d &Hit, bo
 		const FString Name = Found != nullptr ? FStructureSet::NameOf(Found->Type) : TEXT("structure");
 		if (S->Remove(Hovered))
 			Toast(FString::Printf(TEXT("Removed %s #%u"), *Name, Hovered), FLinearColor(1.f, 0.8f, 0.5f));
+		else if (Found != nullptr)
+			Toast(FString::Printf(TEXT("%s #%u still holds items - empty it first (Shift+E)"), *Name, Hovered), FLinearColor(1.f, 0.5f, 0.3f));
 		Hovered = 0;
 	}
 }
@@ -751,6 +760,7 @@ void AAstronautPawn::UpdateInspect(const FVector3d &Hit, bool bHit)
 		Inspect.Add(FString::Printf(TEXT("%s #%u  (body %d)"), FStructureSet::NameOf(S->Type), S->Id, S->BodyId));
 		if (S->Type == EStructureType::Beacon)
 			Inspect.Add(S->Name + TEXT("  (select, then N to rename)"));
+		Inspect.Append(Planet->GetStructures()->GetFactory().Describe(S->Id, Planet->GetStructures()->GetSet()));
 	}
 	Inspect.Add(FString::Printf(TEXT("%s, hardness x%.1f"), FPlanetField::MaterialName(Rock.Material), Rock.Hardness));
 	if (const FDeposit *D = T.Field.DepositAt(Hit - N * 1.0))
@@ -762,6 +772,47 @@ void AAstronautPawn::UpdateInspect(const FVector3d &Hit, bool bHit)
 	else if (Depth < -0.3)
 		Inspect.Add(FString::Printf(TEXT("built %.1f m above the original ground"), -Depth));
 	Inspect.Add(FString::Printf(TEXT("%.0f m from the astronaut"), FVector3d::Dist(Hit, State.Position)));
+}
+
+void AAstronautPawn::UpdateInteract(APlayerController *PC)
+{
+	AStructuresActor *S = Planet->GetStructures();
+	FFactory &Factory = S->GetFactory();
+	FVector3d Hit;
+	const FVector3d Eye = EyePosition();
+	if (!S->GetSet().Trace(Eye, ViewForward(), InteractReach, Hit))
+		return;
+	const FStructure *Target = S->GetSet().At(Hit);
+	if (Target == nullptr || Factory.Find(Target->Id) == nullptr)
+		return;
+	const bool bMachine = FFactory::IsMachine(Target->Type);
+	Inspect.Add(FString::Printf(TEXT("%s #%u"), FStructureSet::NameOf(Target->Type), Target->Id));
+	Inspect.Append(Factory.Describe(Target->Id, S->GetSet()));
+	Inspect.Add(bMachine ? TEXT("E load ore from pockets   Shift+E take output") : TEXT("E unload pockets   Shift+E take everything"));
+	if (bAutomated || LoadJob.IsValid() || PC->bShowMouseCursor || !PC->WasInputKeyJustPressed(EKeys::E))
+		return;
+	const bool bShift = PC->IsInputKeyDown(EKeys::LeftShift) || PC->IsInputKeyDown(EKeys::RightShift);
+	// Hand delivery: what the astronaut carries is physically here, so it may go in.
+	int32 Moved = 0;
+	TArray<EItemType> Kinds;
+	if (bShift)
+	{
+		const FFactoryNode *N = Factory.Find(Target->Id);
+		(bMachine ? N->Output : N->Input).Contents().GetKeys(Kinds);
+		for (EItemType Item : Kinds)
+			Moved += Factory.Collect(Target->Id, Inventory, Item, MAX_int32);
+		Toast(Moved > 0 ? FString::Printf(TEXT("Took %d items"), Moved) : FString(Inventory.IsFull() ? TEXT("Pockets full") : TEXT("Nothing to take")),
+			  Moved > 0 ? FLinearColor(0.6f, 1.f, 0.6f) : FLinearColor(1.f, 0.8f, 0.5f));
+	}
+	else
+	{
+		Inventory.Contents().GetKeys(Kinds);
+		for (EItemType Item : Kinds)
+			Moved += Factory.Deliver(Inventory, Target->Id, Item, MAX_int32);
+		Toast(Moved > 0 ? FString::Printf(TEXT("Delivered %d items"), Moved)
+						: FString(bMachine ? TEXT("Nothing it can use (or its input is full)") : TEXT("Nothing to unload (or the depot is full)")),
+			  Moved > 0 ? FLinearColor(0.6f, 1.f, 0.6f) : FLinearColor(1.f, 0.8f, 0.5f));
+	}
 }
 
 void AAstronautPawn::DrawCursor(const FVector3d &Center, const FVector3d &Normal, double Radius, double Progress, bool bReady)
@@ -981,6 +1032,7 @@ FWorldSaveData AAstronautPawn::CaptureSave() const
 	D.Credit = Credit;
 	D.Edits = Terrain->GetEditsSnapshot();
 	D.Structures = Planet->GetStructures()->GetSet();
+	D.Factory = Planet->GetStructures()->GetFactory();
 	D.bSite = Planet->HasTestSite();
 	return D;
 }
@@ -1024,8 +1076,7 @@ void AAstronautPawn::ApplyLoaded(FWorldSaveData &D)
 		Terrain->MutableTerrain().Field.SetDeposits(
 			FTestSitePlan::Build(Terrain->GetTerrain(), Planet->SiteSurface, Planet->SiteUp, Planet->SiteForward).Deposits);
 	AStructuresActor *S = Planet->GetStructures();
-	S->GetSet() = MoveTemp(D.Structures);
-	S->Rebuild();
+	S->Restore(MoveTemp(D.Structures), MoveTemp(D.Factory));
 	CursorVersion = MAX_uint32;
 	SetMode(EViewMode::Walk, Cast<APlayerController>(GetController()), false);
 	State = FCharacterState();
