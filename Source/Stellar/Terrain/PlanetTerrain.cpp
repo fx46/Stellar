@@ -293,9 +293,14 @@ FColor FPlanetTerrain::VertexColor(const FVector3d& NodeMin, const FVector3f& Lo
 		return C;
 	}
 	const FGeoSample Geo = Field.Geology(P, Depth);
-	const FLinearColor Rock = Geo.Material == EGeoMaterial::Regolith ? Surface * 0.62f : Field.MaterialColor(Geo.Material, P);
+	// Rock shows through gradually: a shallow cut grazes the regolith's noisy lower boundary and
+	// the thin iron sheets, which flip colour cell by cell and read as a red stain on a graded
+	// floor. Disturbed regolith dominates down to about 2 m; deep walls show the rock in full.
+	const FLinearColor Disturbed = Surface * 0.62f;
+	const float Exposed = Geo.Material == EGeoMaterial::Regolith ? 0.f : float(FMath::SmoothStep(0.7, 2.0, Depth));
+	const FLinearColor Rock = FMath::Lerp(Disturbed, Field.MaterialColor(Geo.Material, P), Exposed);
 	const float T = float(FMath::SmoothStep(Skin, Skin + 0.35, Depth));
 	FColor C = FMath::Lerp(Surface * 0.8f, Rock, T).ToFColor(true);
-	C.A = uint8(FMath::Lerp(float(Bare), Geo.Material == EGeoMaterial::Regolith ? 60.f : 230.f, T));
+	C.A = uint8(FMath::Lerp(float(Bare), FMath::Lerp(60.f, 230.f, Exposed), T));
 	return C;
 }
