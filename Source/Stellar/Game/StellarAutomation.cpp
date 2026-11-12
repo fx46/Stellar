@@ -8,6 +8,7 @@
 
 #include "Engine/Engine.h"
 #include "Engine/World.h"
+#include "RenderTimer.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformMemory.h"
 #include "HAL/PlatformMisc.h"
@@ -153,7 +154,11 @@ void AStellarAutomation::Tick(float DeltaSeconds)
 	if (bTrial)
 	{
 		AllFrames.Add(WallMs);
-		FrameRows.Add(FString::Printf(TEXT("%.6f,%s,%.3f"), Now - Started, *Phase, WallMs));
+		// Thread times (the previous frame's, as stat unit shows them): unlike wall time they do not
+		// include waiting on presentation, so they stay comparable when the window is throttled.
+		FrameRows.Add(FString::Printf(TEXT("%.6f,%s,%.3f,%.3f,%.3f,%.3f,%.3f"), Now - Started, *Phase, WallMs,
+			FPlatformTime::ToMilliseconds(GGameThreadTime), FPlatformTime::ToMilliseconds(GRenderThreadTime),
+			FPlatformTime::ToMilliseconds(GRHIThreadTime), FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles())));
 	}
 	if (bRecordFrames)
 		Frames.Add(WallMs);
@@ -340,6 +345,7 @@ void AStellarAutomation::BuildShots()
 	}));
 	Steps.Add(WaitIdle(6));
 	Steps.Add(Shot(TEXT("12_road_and_ramp")));
+
 	// Milestone 1 item 10: the yard hauler. Ore dropped at the pit-head depot goes by road to the
 	// ore depot that feeds the refinery. The shot comes about 6 s after the ore arrives (4 s of
 	// loading, then some 10 m along the road), from beside the road's middle.
@@ -598,7 +604,7 @@ void AStellarAutomation::WriteReport()
 		WorstP95 = FMath::Max(WorstP95, S.P95);
 	Check(WorstP95 < 16.7, FString::Printf(TEXT("p95 frame time under 16.7 ms at every stop (worst %.1f ms)"), WorstP95));
 
-	FString Csv = TEXT("seconds,phase,frame_ms\n");
+	FString Csv = TEXT("seconds,phase,frame_ms,game_ms,render_ms,rhi_ms,gpu_ms\n");
 	for (const FString &Row : FrameRows)
 		Csv += Row + TEXT("\n");
 	FFileHelper::SaveStringToFile(Csv, *(Folder / TEXT("frames.csv")));
