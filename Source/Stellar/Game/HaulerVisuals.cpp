@@ -83,6 +83,18 @@ bool AStructuresActor::RemoveHaulerPaid(uint32 Id, FInventory& Bag, bool bFree, 
 	return true;
 }
 
+bool AStructuresActor::ReassignHauler(uint32 Id, uint32 Source, uint32 Target, FString& OutWhy)
+{
+	if (Haulers.Find(Id) == nullptr)
+	{
+		OutWhy = TEXT("no such hauler");
+		return false;
+	}
+	if (!CheckHauler(Source, Target, OutWhy))
+		return false;
+	return Haulers.Reassign(Id, Source, Target);
+}
+
 uint32 AStructuresActor::HaulerAt(const FVector3d& P, double Radius) const
 {
 	uint32 Best = 0;
@@ -117,10 +129,14 @@ void AStructuresActor::PlaceSiteLogistics(const FTestSitePlan& Plan)
 		else
 			UE_LOG(LogStellar, Warning, TEXT("Test site road not placed: %s"), *C.Reason);
 	}
-	const FStructure* Source = Set.At(Plan.HaulerSource);
-	const FStructure* Target = Set.At(Plan.HaulerTarget);
-	if (Source != nullptr && Target != nullptr && PlaceHauler(Source->Id, Target->Id) == 0)
-		UE_LOG(LogStellar, Warning, TEXT("Test site hauler not placed"));
+	for (const TPair<FVector3d, FVector3d>& Loop : {TPair<FVector3d, FVector3d>(Plan.HaulerSource, Plan.HaulerTarget),
+													 TPair<FVector3d, FVector3d>(Plan.OnwardSource, Plan.OnwardTarget)})
+	{
+		const FStructure* Source = Set.At(Loop.Key);
+		const FStructure* Target = Set.At(Loop.Value);
+		if (Source == nullptr || Target == nullptr || PlaceHauler(Source->Id, Target->Id) == 0)
+			UE_LOG(LogStellar, Warning, TEXT("Test site hauler not placed"));
+	}
 }
 
 int32 AStructuresActor::NumRoadInstances() const
@@ -234,7 +250,7 @@ void AStructuresActor::UpdateHaulerVisuals()
 				Parts->Key->SetRelativeLocation(FVector(-0.85, 0, 1.33 + Height * 0.5) * UU);
 				Parts->Key->SetRelativeScale3D(FVector(3.5, 2.2, FMath::Max(0.02f, Height)));
 			}
-			UMaterialInterface* M = H.Blocked.IsEmpty() ? LampWorking.Get() : H.Blocked.StartsWith(TEXT("waiting")) ? LampStarved.Get() : LampDisconnected.Get();
+			UMaterialInterface* M = H.Blocked.IsEmpty() ? LampWorking.Get() : (H.Blocked.StartsWith(TEXT("waiting")) || H.Blocked.StartsWith(TEXT("queued"))) ? LampStarved.Get() : LampDisconnected.Get();
 			if (Parts->Value->GetMaterial(0) != M)
 				Parts->Value->SetMaterial(0, M);
 		}

@@ -173,5 +173,18 @@ FTestSitePlan FTestSitePlan::Build(const FPlanetTerrain& Terrain, const FVector3
 	S.Roads.Add({ S.At(10, -6, 0), S.At(22, 6, 0) });
 	S.HaulerSource = S.At(6, -14, 0);
 	S.HaulerTarget = S.At(28, 15, 0);
+	S.GateRoadA = S.At(10, -6, 0);
+	S.GateRoadB = S.At(22, 6, 0);
+	// Milestone 1's gate, "move its output onward": a second hauler takes the refinery's ingots
+	// from the ingot depot along a road across the yard to a far depot. Clear of the tour's road
+	// (y 14, x -6 to -30) and of the chain.
+	S.Structures.Add({ EStructureType::Depot, S.At(-12, 1, 0), S.Forward });
+	S.Roads.Add({ S.At(9, 8, 0), S.At(-5, 3, 0) });
+	S.OnwardSource = S.At(14, 15, 0);
+	S.OnwardTarget = S.At(-12, 1, 0);
+	S.OreDepot = S.At(28, 15, 0);
+	S.Refinery = S.At(21, 15, 0);
+	S.IngotDepot = S.At(14, 15, 0);
+	S.FarDepot = S.At(-12, 1, 0);
 	return S;
 }

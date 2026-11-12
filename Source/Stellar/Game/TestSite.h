@@ -49,10 +49,16 @@ struct STELLAR_API FTestSitePlan
 	};
 	TArray<FMarker> Structures;
 
-	/** Milestone 1 item 10: authored road segments (start, end on the road surface) and one
-	 * hauler's loop, from the structure at HaulerSource to the one at HaulerTarget. */
+	/** Milestone 1: authored road segments (start, end on the road surface) and two hauler loops:
+	 * ore from the pit-head depot (HaulerSource) to the ore depot (HaulerTarget), and ingots from
+	 * the ingot depot (OnwardSource) to the far depot (OnwardTarget). */
 	TArray<TPair<FVector3d, FVector3d>> Roads;
 	FVector3d HaulerSource = FVector3d::ZeroVector, HaulerTarget = FVector3d::ZeroVector;
+	FVector3d OnwardSource = FVector3d::ZeroVector, OnwardTarget = FVector3d::ZeroVector;
+	/** The milestone 1 chain's depots and machine, by where they stand (resolve with FStructureSet::At). */
+	FVector3d OreDepot = FVector3d::ZeroVector, Refinery = FVector3d::ZeroVector, IngotDepot = FVector3d::ZeroVector, FarDepot = FVector3d::ZeroVector;
+	/** Where the gate run removes and rebuilds a road (the pit-head road's ends). */
+	FVector3d GateRoadA = FVector3d::ZeroVector, GateRoadB = FVector3d::ZeroVector;
 
 	// Named places, for the views and the trial.
 	FVector3d RampTop = FVector3d::ZeroVector, RampBottom = FVector3d::ZeroVector, Chamber = FVector3d::ZeroVector;

@@ -53,6 +53,52 @@ bool FHaulerSet::Remove(uint32 Id)
 	return Items.RemoveAll([Id](const FHauler& H) { return H.Id == Id; }) > 0;
 }
 
+bool FHaulerSet::Reassign(uint32 Id, uint32 Source, uint32 Target)
+{
+	FHauler* H = Find(Id);
+	if (H == nullptr)
+		return false;
+	H->Source = Source;
+	H->Target = Target;
+	// Cargo is kept (nothing is lost): it goes to the new target first. Whatever the target
+	// refuses stays aboard, reported by Unloading, until the hauler is reassigned again.
+	H->Task = H->Cargo.Total() > 0 ? EHaulerTask::ToTarget : EHaulerTask::ToSource;
+	H->Transfer = 0;
+	H->Path.Reset();
+	H->PathAt = 0;
+	H->PathRevision = MAX_uint32;
+	H->PathFor = EHaulerTask::Count;
+	H->Blocked.Reset();
+	H->Queued = 0;
+	return true;
+}
+
+double FHaulerSet::Remaining(const FHauler& H)
+{
+	if (H.Path.Num() == 0)
+		return TNumericLimits<double>::Max();
+	double R = 0;
+	FVector3d At = H.Position;
+	for (int32 I = H.PathAt + 1; I < H.Path.Num(); I++)
+	{
+		R += FVector3d::Dist(At, H.Path[I]);
+		At = H.Path[I];
+	}
+	return R;
+}
+
+uint32 FHaulerSet::StopOf(const FHauler& H)
+{
+	switch (H.Task)
+	{
+	case EHaulerTask::ToSource:
+	case EHaulerTask::Loading: return H.Source;
+	case EHaulerTask::ToTarget:
+	case EHaulerTask::Unloading: return H.Target;
+	default: return 0;
+	}
+}
+
 FHauler* FHaulerSet::Find(uint32 Id)
 {
 	return Items.FindByPredicate([Id](const FHauler& H) { return H.Id == Id; });
@@ -210,11 +256,13 @@ bool FHaulerSet::Goal(const FHauler& H, const FStructureSet& Structures, const F
 	return true;
 }
 
-void FHaulerSet::Drive(FHauler& H, double Dt) const
+void FHaulerSet::Drive(FHauler& H, double Dt, double HoldBack) const
 {
 	double Budget = Dt;
 	const double Fill = double(H.Cargo.Total()) / Capacity;
-	while (Budget > 0 && H.PathAt < H.Path.Num() - 1)
+	// Queueing: never closer than HoldBack to the end of the path.
+	double Allowed = HoldBack > 0 ? Remaining(H) - HoldBack : TNumericLimits<double>::Max();
+	while (Budget > 0 && H.PathAt < H.Path.Num() - 1 && Allowed > 1e-6)
 	{
 		const FVector3d A = H.Position, B = H.Path[H.PathAt + 1];
 		const FVector3d D = B - A;
@@ -233,17 +281,19 @@ void FHaulerSet::Drive(FHauler& H, double Dt) const
 		const FVector3d Flat = Level(D, A);
 		if (!Flat.IsNearlyZero())
 			H.Heading = Flat.GetSafeNormal();
-		const double Step = V * Budget;
+		const double Step = FMath::Min(V * Budget, Allowed);
 		if (Step >= Length)
 		{
 			H.Position = B;
 			H.PathAt++;
 			Budget -= Length / V;
+			Allowed -= Length;
 		}
 		else
 		{
 			H.Position = A + D / Length * Step;
 			Budget = 0;
+			Allowed -= Step;
 		}
 	}
 }
@@ -252,6 +302,53 @@ void FHaulerSet::Tick(double Dt, FFactory& Factory, const FStructureSet& Structu
 {
 	if (Dt <= 0)
 		return;
+	// Pass 1: every driving hauler's path, so the queue below compares current distances.
+	for (FHauler& H : Items)
+	{
+		const bool bDriving = H.Task == EHaulerTask::ToSource || H.Task == EHaulerTask::ToTarget;
+		const FStructure* Src = Structures.Find(H.Source);
+		const FStructure* Tgt = Structures.Find(H.Target);
+		if (!bDriving || Src == nullptr || Tgt == nullptr || (H.PathRevision == RoadRevision && H.PathFor == H.Task))
+			continue;
+		FVector3d G;
+		FString Why;
+		H.PathRevision = RoadRevision;
+		H.PathFor = H.Task;
+		H.PathAt = 0;
+		if (Goal(H, Structures, Roads, G) && FindPath(Roads, H.Position, G, H.Path, Why))
+			H.Blocked.Reset();
+		else
+		{
+			const FStructure* To = H.Task == EHaulerTask::ToSource ? Src : Tgt;
+			H.Path.Reset();
+			H.Blocked = FString::Printf(TEXT("no route to %s #%u: %s"), FStructureSet::NameOf(To->Type), To->Id, *Why);
+		}
+	}
+	// Pass 2: one hauler at a stop at a time. Ahead of a driving hauler: whoever is loading or
+	// unloading at its stop, and whoever drives to the same stop with less of the way left (ties by
+	// ID), so arrivals queue back along the road in order.
+	TArray<double> Left;
+	Left.SetNum(Items.Num());
+	for (int32 I = 0; I < Items.Num(); I++)
+		Left[I] = Remaining(Items[I]);
+	for (int32 I = 0; I < Items.Num(); I++)
+	{
+		FHauler& H = Items[I];
+		H.Queued = 0;
+		if (H.Task != EHaulerTask::ToSource && H.Task != EHaulerTask::ToTarget)
+			continue;
+		const uint32 Stop = StopOf(H);
+		for (int32 J = 0; J < Items.Num(); J++)
+		{
+			const FHauler& X = Items[J];
+			if (J == I || StopOf(X) != Stop)
+				continue;
+			const bool bWorking = X.Task == EHaulerTask::Loading || X.Task == EHaulerTask::Unloading;
+			const bool bNearer = !bWorking && X.Path.Num() > 0 && (Left[J] < Left[I] || (Left[J] == Left[I] && X.Id < H.Id));
+			if (bWorking || bNearer)
+				H.Queued++;
+		}
+	}
 	for (FHauler& H : Items)
 	{
 		const FStructure* Src = Structures.Find(H.Source);
@@ -266,25 +363,20 @@ void FHaulerSet::Tick(double Dt, FFactory& Factory, const FStructureSet& Structu
 		case EHaulerTask::ToSource:
 		case EHaulerTask::ToTarget:
 		{
-			if (H.PathRevision != RoadRevision || H.PathFor != H.Task)
-			{
-				FVector3d G;
-				FString Why;
-				H.PathRevision = RoadRevision;
-				H.PathFor = H.Task;
-				H.PathAt = 0;
-				if (Goal(H, Structures, Roads, G) && FindPath(Roads, H.Position, G, H.Path, Why))
-					H.Blocked.Reset();
-				else
-				{
-					H.Path.Reset();
-					H.Blocked = FString::Printf(TEXT("no route to %s #%u: %s"), FStructureSet::NameOf((H.Task == EHaulerTask::ToSource ? Src : Tgt)->Type),
-						(H.Task == EHaulerTask::ToSource ? Src : Tgt)->Id, *Why);
-				}
-			}
 			if (H.Path.Num() == 0)
+				break; // no route (pass 1 says why)
+			const FStructure* To = H.Task == EHaulerTask::ToSource ? Src : Tgt;
+			const double HoldBack = H.Queued * QueueGap;
+			Drive(H, Dt, HoldBack);
+			if (H.Queued > 0)
+			{
+				// Waiting its turn behind whoever is at the stop or nearer to it.
+				if (Remaining(H) <= HoldBack + 0.05)
+					H.Blocked = FString::Printf(TEXT("queued at %s #%u (%d ahead)"), FStructureSet::NameOf(To->Type), To->Id, H.Queued);
 				break;
-			Drive(H, Dt);
+			}
+			if (H.Blocked.StartsWith(TEXT("queued")))
+				H.Blocked.Reset();
 			if (H.PathAt >= H.Path.Num() - 1)
 			{
 				H.Task = H.Task == EHaulerTask::ToSource ? EHaulerTask::Loading : EHaulerTask::Unloading;

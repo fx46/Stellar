@@ -11,8 +11,9 @@ machine; reconnecting it restores production. Counts remain conserved across tra
 | 8. Factory/machine/port identities and local buffers; one refinery cannot consume an unconnected storage inventory | **Done** (2026-11-10) |
 | 9. Paid surface foundations, placement preview, a straight road/ramp kit | **Done** (2026-11-12) |
 | 10. Generalized destinations; one wheeled hauler between two surface depots | **Done** (2026-11-12) |
-| 11. Local input/output transfers wired into real machine production | Mostly: docked links, hand delivery and haulers feed real production; a hauler can load a machine's output and unload into a machine's input |
-| 12. Save/reload the complete route, inventories and working hauler; a blocked road | Mostly: roads, buffers, runs, depot stock and haulers mid-trip save and reload; a removed road blocks the hauler and starves the machine (tested in the simulation, not yet as a scripted in-game run) |
+| 11. Local input/output transfers wired into real machine production | **Done** (2026-11-12): docked links, hand delivery and haulers feed real production; a second hauler moves the refinery's ingots onward |
+| 12. Save/reload the complete route, inventories and working hauler; a blocked road | **Done** (2026-11-12): roads, buffers, runs, depot stock and haulers mid-trip save and reload exactly; a removed road blocks the hauler and starves the machine, in the game (`-gate`) |
+| **Gate** | **Passed** (2026-11-12): [gate report](milestone_1/gate_report.md) |
 
 ## Item 8: what exists
 
@@ -129,16 +130,57 @@ panel still names the last structure type in road mode (the preview line carries
   that feeds the refinery, with a hauler on the loop. Mined ore dropped at the pit-head depot (E) now
   reaches the refinery by road and its ingots the ingot depot by the docked chain.
 
-Not done: a hauler cannot be reassigned (dismantle and build another); stops are not reserved, so two
-haulers at one stop overlap; there is no road-following for vehicles beyond the centre line (no lanes,
-no passing); a structure can be removed under a hauler's loop (the hauler then reports its source or
-target gone); the "13_hauler" tour shot seeds the pit-head depot rather than mining.
+Not done here (see items 11-12 below): reassignment, stop queueing. Still not done: road-following
+beyond the centre line (no lanes, no passing); the "13_hauler" tour shot seeds the pit-head depot
+rather than mining (the gate run mines).
 
 ![The yard hauler, loaded, on its way from the pit-head depot to the ore depot (tour shot 13)](milestone_1/13_hauler.png)
 
+## Items 11-12 and the gate: what exists
+
+- **Reassignment.** In hauler mode (build mode, 6), LMB on an existing hauler, then where it should
+  load, then where to unload: a new loop, free. It keeps its cargo: with cargo it drives on to unload
+  at the new target (whatever that target refuses stays aboard), empty it goes to load at the new
+  source (`FHaulerSet::Reassign`, `AStructuresActor::ReassignHauler`).
+- **One hauler at a stop at a time.** A hauler driving to a stop counts who is ahead of it there:
+  whoever is loading or unloading at it, and whoever drives to it with less of the way left (ties by
+  ID). With N ahead it stops N x 8 m short along its path and says "queued at Depot #3 (1 ahead)" (amber
+  roof light); its turn comes when the one at the stop leaves. No reservations are saved: the queue is
+  rebuilt from positions every step.
+- **Removed under a loop.** Dismantling a hauler's source or target (allowed once it is empty) leaves
+  the hauler standing where it is with its cargo, saying "its target is gone" / "its source is gone"
+  (red roof light); a new loop sends it on. Nothing is lost.
+- **Output onward.** The test site has a second hauler taking the refinery's ingots from the ingot
+  depot along a road across the yard to a far depot, so the chain runs end to end: pit-head depot ->
+  hauler -> ore depot -> refinery -> ingot depot -> hauler -> far depot.
+- **The gate, played in the game.** `-gate=<dir>` (`Game/StellarGate.cpp`) runs the gate with the real
+  pawn, terrain and structures and writes `report.md` and screenshots, in about 40 s of real time:
+  1. Stands on the ramp facing deposit A, aims at it and bites with the sculpt tool until the pockets
+     hold iron ore (about 50 ore in four bites).
+  2. Walks to the pit-head depot and hands in half (the E delivery, `DirectDeliver`).
+  3. Waits for the ore hauler, the refinery and the ingot hauler: ingots reach the far depot.
+  4. Once the first batch is smelted, removes the pit-head road and hands in the rest. The ore hauler
+     reports "no route", the ore stays at the pit-head (aboard the stuck hauler), the refinery
+     reports "starved" and makes no ingot for 32 s of simulated time.
+  5. Rebuilds the road: the hauler replans and production resumes.
+  6. Saves mid-trip, lets the world run on 3 s, loads: every buffer, run, hauler cargo, task and
+     position matches the save exactly, and the chain keeps running.
+  Iron (ore and crushed iron 1, ingots 3, a run's consumed inputs, the pockets and haulers' cargo)
+  is counted on every frame from the end of mining and never changes. The factory and haulers run at
+  4x real time during the run (`AStructuresActor::SetSimulationSpeed`, test-only; `-gatespeed=`); every
+  rule is the one used in play.
+
+![Gate run: the chain running, the ore hauler on the pit-head road and the ingot hauler at the far depot's road](milestone_1/14_gate_chain_running.png)
+
+![Gate run, disconnected: the pit-head road removed, the ore hauler stuck at the pit-head (red light), the refinery starved (amber)](milestone_1/15_gate_disconnected.png)
+
+Left for milestone 2: lanes and passing (vehicles follow the centre line, and two haulers meeting
+head-on pass through each other), junction rules and signals, waiting bays (queues stop on the road
+itself), dispatch beyond fixed loops, road-following for heavy haulers versus couriers.
+
 ## Verification
 
-`Automation RunTests Stellar` (25 tests, all passing on 2026-11-12), including:
+`Automation RunTests Stellar` (32 tests, all passing on 2026-11-12), including:
 
 - `Stellar.Factory.UnconnectedStorageIsNotConsumed`: a refinery beside an unlinked depot of ore makes
   nothing in 30 s, the depot keeps every item, the refinery reports no supply, and the site stock still
@@ -168,3 +210,10 @@ removing the road stops deliveries and reports "no route", rebuilding it deliver
 target never receives stone) and `Stellar.Haulers.Save` (a hauler mid-trip round-trips and the reloaded
 one finishes the job identically, truncated data is refused, haulers through the world save, and a save
 with its `HAUL` section stripped still loading).
+
+Items 11-12 add `Stellar.Haulers.Reassign` (a loaded hauler sent to a new target delivers its cargo
+there, ore conserved on every tick; empty, it goes to the new source), `Stellar.Haulers.Queue` (two
+haulers on one loop never load or unload at one stop together; the second queues at least 8 m back,
+saying so; both deliver everything) and `Stellar.Haulers.RemovedStop` (target dismantled under a
+loaded hauler: it stops, keeps its cargo and says why; a new loop delivers it; source removed likewise).
+The gate run (`-gate=<dir>`) passed every check: [gate report](milestone_1/gate_report.md).

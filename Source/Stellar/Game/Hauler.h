@@ -58,6 +58,8 @@ struct FHauler
 	FString Blocked;
 	/** Trips completed (unloads finished) since it was built or loaded; for tests and the HUD. */
 	int32 Trips = 0;
+	/** Haulers ahead of it at its next stop (0: its turn); set by Tick. */
+	int32 Queued = 0;
 };
 
 class STELLAR_API FHaulerSet
@@ -72,6 +74,8 @@ public:
 	static constexpr double AccessReach = 16.0;
 	/** How far outside a structure's footprint a hauler stops. */
 	static constexpr double StopMargin = 2.5;
+	/** One stop serves one hauler at a time; the next waits this far back along its path per hauler ahead. */
+	static constexpr double QueueGap = 8.0;
 
 	/** What one hauler costs: the Godot cargo hauler's parts (core, two cargo pods, two wheel sets) in ingots, plus a stone chassis bed. */
 	static FBuildCost Cost();
@@ -79,6 +83,16 @@ public:
 	/** A new hauler at Position, idle at the start of its loop (driving to the source). */
 	uint32 Add(uint32 Source, uint32 Target, const FVector3d& Position, int32 BodyId = 0);
 	bool Remove(uint32 Id);
+	/**
+	 * Give a hauler a new loop, keeping its cargo: with cargo it drives on to unload at the new
+	 * target, otherwise to load at the new source. Checks nothing about the structures (the
+	 * actor's CheckHauler does); false if there is no such hauler.
+	 */
+	bool Reassign(uint32 Id, uint32 Source, uint32 Target);
+	/** The structure the hauler is driving to or working at (0 when idle). */
+	static uint32 StopOf(const FHauler& H);
+	/** Metres left along the hauler's path (the largest double without one). */
+	static double Remaining(const FHauler& H);
 	FHauler* Find(uint32 Id);
 	const FHauler* Find(uint32 Id) const;
 	const TArray<FHauler>& All() const { return Items; }
@@ -106,7 +120,8 @@ public:
 private:
 	/** Where the hauler's current leg ends: the stop at the source or the target. */
 	bool Goal(const FHauler& H, const FStructureSet& Structures, const FRoadSet& Roads, FVector3d& Out) const;
-	void Drive(FHauler& H, double Dt) const;
+	/** Drive along the path for Dt, stopping HoldBack metres short of its end (queueing). */
+	void Drive(FHauler& H, double Dt, double HoldBack) const;
 
 	TArray<FHauler> Items;
 	uint32 NextId = 1;

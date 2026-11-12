@@ -123,6 +123,8 @@ class STELLAR_API AAstronautPawn : public APawn
 	void DirectReturn();
 	/** Dig where the view points (one god-mode bite); false if the terrain is busy or nothing is aimed. */
 	bool DirectBite(double Radius, double Depth);
+	/** Hand delivery, as E does at a depot: up to Amount of Item from the pockets into Target; returns how many moved. */
+	int32 DirectDeliver(uint32 Target, EItemType Item, int32 Amount);
 	bool SaveTo(const FString &Path, FString &OutError) { return Saves->SaveTo(Path, OutError); }
 	bool LoadFrom(const FString &Path, FString &OutError) { return Saves->LoadFrom(Path, OutError); }
 	bool BeginSaveTo(const FString &Path) { return Saves->BeginSaveTo(Path); }

@@ -39,6 +39,8 @@ public:
 	/** Hauler mode (key 6): click the structure to load at, then the one to unload at. */
 	bool bHaulerMode = false;
 	uint32 HaulerSource = 0;
+	/** Hauler mode: LMB on an existing hauler picks it for a new loop (then source, then target). */
+	uint32 ReassignId = 0;
 
 	/** The naming dialog is open (input goes to it). */
 	bool IsRenaming() const { return RenameOverlay.IsValid(); }

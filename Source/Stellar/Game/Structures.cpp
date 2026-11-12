@@ -818,7 +818,7 @@ void AStructuresActor::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	constexpr double Step = 0.1;
-	FactoryClock = FMath::Min(FactoryClock + DeltaSeconds, 1.0);
+	FactoryClock = FMath::Min(FactoryClock + DeltaSeconds * SimulationSpeed, 1.0 * FMath::Max(1.0, SimulationSpeed));
 	while (FactoryClock >= Step)
 	{
 		Factory->Tick(Step);

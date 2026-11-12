@@ -52,18 +52,20 @@ AStellarAutomation::AStellarAutomation()
 
 void AStellarAutomation::StartIfRequested(UWorld *World)
 {
-	FString Shots, Trial, Visual, Quick;
+	FString Shots, Trial, Visual, Quick, GateDir;
 	const bool bQuick = FParse::Value(FCommandLine::Get(), TEXT("-quickbench="), Quick);
+	const bool bGateRun = FParse::Value(FCommandLine::Get(), TEXT("-gate="), GateDir);
 	const bool bVisual = FParse::Value(FCommandLine::Get(), TEXT("-visualbench="), Visual);
 	const bool bShots = FParse::Value(FCommandLine::Get(), TEXT("-shots="), Shots);
 	const bool bTrialRun = FParse::Value(FCommandLine::Get(), TEXT("-trial="), Trial);
-	if (!bShots && !bTrialRun && !bVisual && !bQuick)
+	if (!bShots && !bTrialRun && !bVisual && !bQuick && !bGateRun)
 		return;
 	AStellarAutomation *A = World->SpawnActor<AStellarAutomation>();
-	A->bQuickBench = bQuick;
-	A->bTrial = bTrialRun && !bQuick;
-	A->bVisualBench = bVisual && !bQuick;
-	A->Folder = bQuick ? Quick : bVisual ? Visual : bTrialRun ? Trial : Shots;
+	A->bGate = bGateRun;
+	A->bQuickBench = bQuick && !bGateRun;
+	A->bTrial = bTrialRun && !bQuick && !bGateRun;
+	A->bVisualBench = bVisual && !bQuick && !bGateRun;
+	A->Folder = bGateRun ? GateDir : bQuick ? Quick : bVisual ? Visual : bTrialRun ? Trial : Shots;
 	IFileManager::Get().MakeDirectory(*A->Folder, true);
 	A->Started = FPlatformTime::Seconds();
 }
@@ -136,7 +138,9 @@ void AStellarAutomation::Tick(float DeltaSeconds)
 	if (Steps.Num() == 0)
 	{
 		P->SetAutomated(true);
-		if (bQuickBench)
+		if (bGate)
+			BuildGate();
+		else if (bQuickBench)
 			BuildQuickBench();
 		else if (bVisualBench)
 			BuildVisualBench();
@@ -166,6 +170,8 @@ void AStellarAutomation::Tick(float DeltaSeconds)
 	}
 	if (bRecordFrames)
 		Frames.Add(WallMs);
+	if (bGate)
+		GateTick();
 	if (At >= Steps.Num())
 		return;
 	if (Steps[At](DeltaSeconds))
@@ -188,6 +194,8 @@ void AStellarAutomation::Finish()
 		WriteVisualBench();
 	if (bQuickBench)
 		WriteQuickBench();
+	if (bGate)
+		WriteGateReport();
 	UE_LOG(LogStellar, Log, TEXT("Automation finished (%s)"),
 		   bTrial ? (bAllPass ? TEXT("trial: ALL PASS") : TEXT("trial: FAILURES")) : TEXT("shots"));
 	FPlatformMisc::RequestExit(false);

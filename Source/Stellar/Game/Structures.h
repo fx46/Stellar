@@ -147,6 +147,14 @@ public:
 	uint32 PlaceHaulerPaid(uint32 Source, uint32 Target, FInventory& Bag, bool bFree, FString& OutWhy);
 	/** Dismantle a hauler: its cargo and half its cost go to Bag, refused if they do not fit (nothing is lost). */
 	bool RemoveHaulerPaid(uint32 Id, FInventory& Bag, bool bFree, FString& OutWhy);
+	/** Give a hauler a new loop (free; it keeps its cargo); false with a reason if the pair is invalid. */
+	bool ReassignHauler(uint32 Id, uint32 Source, uint32 Target, FString& OutWhy);
+	/**
+	 * Test-only: run the factory and haulers this many times faster than real time (the gate run
+	 * uses it to fit the milestone's loop into a short session). 1 in play.
+	 */
+	void SetSimulationSpeed(double Speed) { SimulationSpeed = FMath::Clamp(Speed, 0.0, 20.0); }
+	double GetSimulationSpeed() const { return SimulationSpeed; }
 	/** The hauler within Radius of P (nearest), or 0. */
 	uint32 HaulerAt(const FVector3d& P, double Radius = 4.0) const;
 	/** Every item on site, depots, machines and haulers' cargo. View only: nothing consumes from it. */
@@ -333,6 +341,7 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<USceneComponent>> RoadPreviews;
 	FHaulerSet Haulers;
+	double SimulationSpeed = 1.0;
 	/** Each hauler drawn as a small set of components under one node (it moves every frame). */
 	UPROPERTY(Transient)
 	TMap<uint32, TObjectPtr<USceneComponent>> HaulerVisuals;

@@ -436,6 +436,11 @@ void AAstronautPawn::DirectReturn()
 	UpdateCamera(0);
 }
 
+int32 AAstronautPawn::DirectDeliver(uint32 Target, EItemType Item, int32 Amount)
+{
+	return Planet->GetStructures()->GetFactory().Deliver(Inventory, Target, Item, Amount);
+}
+
 bool AAstronautPawn::DirectBite(double Radius, double Depth)
 {
 	if (Terrain->IsEditPending())

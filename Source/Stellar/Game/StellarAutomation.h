@@ -41,6 +41,10 @@ class STELLAR_API AStellarAutomation : public AActor
 	void BuildTrial();
 	void BuildQuickBench();
 	void WriteQuickBench();
+	/** -gate=<dir>: milestone 1's gate played in the game (StellarGate.cpp). */
+	void BuildGate();
+	void GateTick();
+	void WriteGateReport();
 	/** Steps that wait until the terrain (and edits) are idle for a while. */
 	FStep WaitIdle(double MinSeconds, double *OutWaited = nullptr);
 	FStep Shot(const FString &Name);
@@ -53,6 +57,23 @@ class STELLAR_API AStellarAutomation : public AActor
 	bool bTrial = false;
 	bool bVisualBench = false;
 	bool bQuickBench = false;
+	bool bGate = false;
+	/** The gate run's state: the chain's structure and hauler IDs, iron bookkeeping, notes. */
+	struct FGateState
+	{
+		uint32 Pit = 0, Ore = 0, Refinery = 0, Ingot = 0, Far = 0, OreHauler = 0, IngotHauler = 0, Road = 0;
+		double Speed = 4;
+		int32 Bites = 0, Mined = 0, Delivered = 0;
+		/** Iron in item units (ore and crushed iron 1, ingots 3), pockets included, once mining is done. */
+		int64 Baseline = 0;
+		bool bTrack = false;
+		int64 WorstDrift = 0;
+		int32 TrackedFrames = 0;
+		int32 IngotsMark = 0;
+		double StepStart = 0;
+		TArray<FString> Notes;
+	};
+	FGateState Gate;
 	struct FVisualSample
 	{
 		FString Name;
