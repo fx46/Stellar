@@ -25,7 +25,7 @@ namespace
 	{
 		float Bottom = 16.f + 16.f * (1 + P->GetInventory().Contents().Num());
 		if (Mode == EViewMode::Planning && W != nullptr)
-			Bottom += 8.f + 16.f * (1 + W->GetStructures()->GetFactory().Aggregate().Contents().Num());
+			Bottom += 8.f + 16.f * (1 + W->GetStructures()->SiteStock().Contents().Num());
 		return Bottom;
 	}
 }
@@ -84,8 +84,8 @@ void AStellarHUD::DrawHUD()
 		const FPlacementCheck& C = P->GetPlacement();
 		Line(P->IsSnapping() ? TEXT("SNAP ON: pads 8 m, other structures 1 m, rotation 15 deg") : TEXT("SNAP OFF: free placement"), Cx - 170, By,
 			 FLinearColor(0.7f, 0.8f, 0.7f));
-		Line(FString::Printf(TEXT("BUILD  %s   (1 pad  2 depot  3 beacon  4 refinery  5 road,  R / wheel rotate)"),
-			P->IsRoadMode() ? TEXT("Road") : FStructureSet::NameOf(P->GetBuildType())), Cx - 170, By,
+		Line(FString::Printf(TEXT("BUILD  %s   (1 pad  2 depot  3 beacon  4 refinery  5 road  6 hauler,  R / wheel rotate)"),
+			P->IsRoadMode() ? TEXT("Road") : P->IsHaulerMode() ? TEXT("Hauler") : FStructureSet::NameOf(P->GetBuildType())), Cx - 170, By,
 			FLinearColor(0.95f, 0.8f, 0.4f));
 		Line(P->HasPlacementTarget() ? (C.bValid ? TEXT("LMB place - ") : TEXT("blocked - ")) + C.Reason : FString(TEXT("aim at the ground")),
 			Cx - 170, By, C.bValid ? FLinearColor(0.6f, 1.f, 0.6f) : FLinearColor(1.f, 0.5f, 0.35f));
@@ -190,11 +190,25 @@ void AStellarHUD::DrawHUD()
 	// from it, every item still has to reach a machine's input port.
 	if (Mode == EViewMode::Planning && W != nullptr)
 	{
-		const FInventory Stock = W->GetStructures()->GetFactory().Aggregate();
+		// Depots, machines and haulers' cargo (milestone 1 item 10).
+		const FInventory Stock = W->GetStructures()->SiteStock();
 		Iy += 8;
 		Line(FString::Printf(TEXT("SITE STOCK %d  (view only)"), Stock.Total()), Wd - 200, Iy, FLinearColor(0.95f, 0.8f, 0.4f));
 		for (const TPair<EItemType, int32>& Pair : Stock.Contents())
 			Line(FString::Printf(TEXT("%4d  %s"), Pair.Value, Items::NameOf(Pair.Key)), Wd - 200, Iy, FLinearColor(0.85f, 0.8f, 0.7f));
+	}
+
+	// ---- haulers (milestone 1 item 10): each loop's state in the planning view, bottom right ----
+	if (Mode == EViewMode::Planning && W != nullptr && W->GetStructures()->GetHaulers().All().Num() > 0)
+	{
+		const AStructuresActor* St = W->GetStructures();
+		TArray<FString> Lines;
+		for (const FHauler& Hl : St->GetHaulers().All())
+			Lines.Append(St->GetHaulers().Describe(Hl.Id, St->GetSet()));
+		float Hy = H - 60.f - 16.f * Lines.Num();
+		for (const FString& L : Lines)
+			Line(L, Wd - 420, Hy, L.StartsWith(TEXT("  no route")) ? FLinearColor(1.f, 0.45f, 0.35f)
+								 : L.StartsWith(TEXT("  waiting")) ? FLinearColor(1.f, 0.75f, 0.35f) : FLinearColor(0.8f, 0.9f, 0.8f));
 	}
 
 	// Toasts, above the bottom panel.

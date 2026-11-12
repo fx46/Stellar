@@ -49,6 +49,11 @@ struct STELLAR_API FTestSitePlan
 	};
 	TArray<FMarker> Structures;
 
+	/** Milestone 1 item 10: authored road segments (start, end on the road surface) and one
+	 * hauler's loop, from the structure at HaulerSource to the one at HaulerTarget. */
+	TArray<TPair<FVector3d, FVector3d>> Roads;
+	FVector3d HaulerSource = FVector3d::ZeroVector, HaulerTarget = FVector3d::ZeroVector;
+
 	// Named places, for the views and the trial.
 	FVector3d RampTop = FVector3d::ZeroVector, RampBottom = FVector3d::ZeroVector, Chamber = FVector3d::ZeroVector;
 

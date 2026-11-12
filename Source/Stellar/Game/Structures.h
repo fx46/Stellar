@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "Game/Roads.h"
+#include "Game/Hauler.h"
 #include "InstanceDataTypes.h"
 #include "Structures.generated.h"
 
@@ -132,6 +133,26 @@ public:
 	void Restore(FStructureSet&& InSet, FFactory&& InFactory);
 	/** Replace the structures, factory and roads (after loading). */
 	void Restore(FStructureSet&& InSet, FFactory&& InFactory, FRoadSet&& InRoads);
+	/** Replace the structures, factory, roads and haulers (after loading). */
+	void Restore(FStructureSet&& InSet, FFactory&& InFactory, FRoadSet&& InRoads, FHaulerSet&& InHaulers);
+
+	// ---- haulers (milestone 1, item 10; see Hauler.h; HaulerVisuals.cpp) ----
+	FHaulerSet& GetHaulers() { return Haulers; }
+	const FHaulerSet& GetHaulers() const { return Haulers; }
+	/** Whether a hauler can run from Source to Target (both depots or machines, not the same). */
+	bool CheckHauler(uint32 Source, uint32 Target, FString& OutWhy) const;
+	/** A hauler starting at the source's stop, free (authored, god mode); 0 if the pair is invalid. */
+	uint32 PlaceHauler(uint32 Source, uint32 Target);
+	/** Pay FHaulerSet::Cost from Bag (unless bFree) and place it; 0 with a reason if refused. */
+	uint32 PlaceHaulerPaid(uint32 Source, uint32 Target, FInventory& Bag, bool bFree, FString& OutWhy);
+	/** Dismantle a hauler: its cargo and half its cost go to Bag, refused if they do not fit (nothing is lost). */
+	bool RemoveHaulerPaid(uint32 Id, FInventory& Bag, bool bFree, FString& OutWhy);
+	/** The hauler within Radius of P (nearest), or 0. */
+	uint32 HaulerAt(const FVector3d& P, double Radius = 4.0) const;
+	/** Every item on site, depots, machines and haulers' cargo. View only: nothing consumes from it. */
+	FInventory SiteStock() const;
+	/** The test site's authored logistics: its roads and a hauler from the pit-head depot to the ore depot. */
+	void PlaceSiteLogistics(const struct FTestSitePlan& Plan);
 
 	// ---- paid construction (milestone 1, item 9; see Construction.h) ----
 	/** Place and pay from Bag (nothing is taken when the placement fails). bFree: god mode and
@@ -184,6 +205,10 @@ public:
 	int32 NumVisualInstances() const;
 	/** Box instances drawing one structure. */
 	int32 NumVisualInstances(uint32 Id) const;
+	/** Box instances drawing the roads. */
+	int32 NumRoadInstances() const;
+	/** Components drawing the haulers (each a node and its boxes). */
+	int32 NumHaulerComponents() const;
 	/** A machine's status light (a component of its own, so its material can change), or null. */
 	UStaticMeshComponent* GetStatusLamp(uint32 Id) const;
 
@@ -307,6 +332,15 @@ private:
 	/** The road preview: valid and invalid slabs, each a node with three boxes. */
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<USceneComponent>> RoadPreviews;
+	FHaulerSet Haulers;
+	/** Each hauler drawn as a small set of components under one node (it moves every frame). */
+	UPROPERTY(Transient)
+	TMap<uint32, TObjectPtr<USceneComponent>> HaulerVisuals;
+	/** Each hauler's cargo heap and roof light (scaled and recoloured as it works). */
+	TMap<uint32, TPair<UStaticMeshComponent*, UStaticMeshComponent*>> HaulerParts;
+	void AddHaulerVisuals(const FHauler& H);
+	void RemoveHaulerVisuals(uint32 Id);
+	void UpdateHaulerVisuals();
 	TSharedPtr<FFactory> Factory;
 	/** The factory runs at a fixed step, so it behaves the same at any frame rate. */
 	double FactoryClock = 0;

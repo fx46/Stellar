@@ -47,8 +47,10 @@ bool FStellarStructureInstances::RunTest(const FString&)
 	const int32 OldComponents = 1 + Structures + Instances + Machines;
 	UE_LOG(LogTemp, Display, TEXT("StructureInstances: %d structures, %d box instances in %d batches, %d components on the actor (was %d)"),
 		Structures, Instances, Actor->NumVisualBatches(), Components, OldComponents);
-	// Root + batches + one light per machine: nothing per box.
-	TestEqual(TEXT("components are batches, lights and the root"), Components, 1 + Actor->NumVisualBatches() + Machines);
+	// Root + batches + one light per machine: nothing per box. (Haulers move every frame and are
+	// drawn as a few components each, apart from the batches.)
+	TestEqual(TEXT("components are batches, lights, haulers and the root"), Components,
+		1 + Actor->NumVisualBatches() + Machines + Actor->NumHaulerComponents());
 	TestTrue(TEXT("batches are fewer than boxes"), Actor->NumVisualBatches() < Instances);
 
 	// More of the same kind adds instances, not components: a 7 x 7 field of foundations.
@@ -93,7 +95,7 @@ bool FStellarStructureInstances::RunTest(const FString&)
 	for (const UActorComponent* C : Actor->GetComponents())
 		if (const UInstancedStaticMeshComponent* Batch = Cast<UInstancedStaticMeshComponent>(C))
 			Drawn += Batch->GetInstanceCount();
-	TestEqual(TEXT("batches hold exactly the live instances"), Drawn, Actor->NumVisualInstances());
+	TestEqual(TEXT("batches hold exactly the live instances"), Drawn, Actor->NumVisualInstances() + Actor->NumRoadInstances());
 
 	// Rebuilding (what loading does) draws the same again, without growing.
 	const int32 Before = Actor->NumVisualInstances(), BatchesBefore = Actor->NumVisualBatches();

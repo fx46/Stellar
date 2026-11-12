@@ -1,6 +1,7 @@
 #include "Game/Roads.h"
 #include "Game/Structures.h"
 #include "Serialization/Archive.h"
+#include <atomic>
 
 FVector3d FRoad::Axis() const
 {
@@ -19,17 +20,32 @@ double FRoad::Run() const
 
 // ---- the set ----
 
+namespace
+{
+	/** Revisions are unique across every road set (a loaded set replaces the live one), so a hauler
+	 * planned against one set never mistakes another for it. */
+	uint32 NextRevision()
+	{
+		static std::atomic<uint32> Counter{1};
+		return ++Counter;
+	}
+}
+
 uint32 FRoadSet::Add(const FRoad& Road)
 {
 	FRoad R = Road;
 	R.Id = NextId++;
 	Items.Add(R);
+	Revision = NextRevision();
 	return R.Id;
 }
 
 bool FRoadSet::Remove(uint32 Id)
 {
-	return Items.RemoveAll([Id](const FRoad& R) { return R.Id == Id; }) > 0;
+	const bool bRemoved = Items.RemoveAll([Id](const FRoad& R) { return R.Id == Id; }) > 0;
+	if (bRemoved)
+		Revision = NextRevision();
+	return bRemoved;
 }
 
 const FRoad* FRoadSet::Find(uint32 Id) const
@@ -81,6 +97,8 @@ void FRoadSet::Serialize(FArchive& Ar)
 {
 	int32 Version = 1;
 	Ar << Version << NextId;
+	if (Ar.IsLoading())
+		Revision = NextRevision();
 	int32 Num = Items.Num();
 	Ar << Num;
 	if (Ar.IsLoading())

@@ -50,6 +50,7 @@ bool StellarSave::Write(const FString &Path, const FWorldSaveContext &Context, F
 	Section(Tag("STRC"), [&Data](FArchive &A) { Data.Structures.Serialize(A); });
 	Section(Tag("FCTY"), [&Data](FArchive &A) { Data.Factory.Serialize(A); });
 	Section(Tag("ROAD"), [&Data](FArchive &A) { Data.Roads.Serialize(A); });
+	Section(Tag("HAUL"), [&Data](FArchive &A) { Data.Haulers.Serialize(A); });
 
 	Section(Tag("SITE"), [&Data](FArchive &A) {
 		bool bSite = Data.bSite;
@@ -125,6 +126,7 @@ static bool ReadOneSave(const FString &Path, const FWorldSaveContext &Context, F
 	FStructureSet NewStructures;
 	FFactory NewFactory;
 	FRoadSet NewRoads;
+	FHaulerSet NewHaulers;
 	bool bSite = false;
 	TSet<uint32> Seen;
 	auto ReadPlayer = [&](FArchive &A) { A << Position << NewHeading << NewPitch << Power << bGod << Pace << Brush; };
@@ -187,6 +189,8 @@ static bool ReadOneSave(const FString &Path, const FWorldSaveContext &Context, F
 				NewFactory.Serialize(Section); // optional: saves before milestone 1 have none
 			else if (Id == Tag("ROAD"))
 				NewRoads.Serialize(Section); // optional: saves before roads have none
+			else if (Id == Tag("HAUL"))
+				NewHaulers.Serialize(Section); // optional: saves before haulers have none
 			else if (Id == Tag("SITE"))
 				Section << bSite;
 			else
@@ -232,6 +236,7 @@ static bool ReadOneSave(const FString &Path, const FWorldSaveContext &Context, F
 	Out.Structures = MoveTemp(NewStructures);
 	Out.Factory = MoveTemp(NewFactory);
 	Out.Roads = MoveTemp(NewRoads);
+	Out.Haulers = MoveTemp(NewHaulers);
 	return true;
 }
 FWorldSaveResult StellarSave::Read(const FString &Path, const FWorldSaveContext &Context)

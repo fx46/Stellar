@@ -795,6 +795,16 @@ void AStructuresActor::Restore(FStructureSet&& InSet, FFactory&& InFactory)
 
 void AStructuresActor::Restore(FStructureSet&& InSet, FFactory&& InFactory, FRoadSet&& InRoads)
 {
+	Restore(MoveTemp(InSet), MoveTemp(InFactory), MoveTemp(InRoads), FHaulerSet());
+}
+
+void AStructuresActor::Restore(FStructureSet&& InSet, FFactory&& InFactory, FRoadSet&& InRoads, FHaulerSet&& InHaulers)
+{
+	for (const FHauler& H : Haulers.All())
+		RemoveHaulerVisuals(H.Id);
+	Haulers = MoveTemp(InHaulers);
+	for (const FHauler& H : Haulers.All())
+		AddHaulerVisuals(H);
 	Set = MoveTemp(InSet);
 	*Factory = MoveTemp(InFactory);
 	Roads = MoveTemp(InRoads);
@@ -812,9 +822,11 @@ void AStructuresActor::Tick(float DeltaSeconds)
 	while (FactoryClock >= Step)
 	{
 		Factory->Tick(Step);
+		Haulers.Tick(Step, *Factory, Set, Roads, Roads.GetRevision());
 		FactoryClock -= Step;
 	}
 	UpdateStatusLamps();
+	UpdateHaulerVisuals();
 	// Road beds go to the terrain one edit at a time, whenever it is free.
 	if (PendingGrades.Num() > 0 && Terrain != nullptr && Terrain->IsInitialized() && !Terrain->IsEditPending() &&
 		Terrain->RequestEdit(PendingGrades[0], nullptr))

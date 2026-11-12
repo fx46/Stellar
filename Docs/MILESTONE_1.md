@@ -10,9 +10,9 @@ machine; reconnecting it restores production. Counts remain conserved across tra
 |---|---|
 | 8. Factory/machine/port identities and local buffers; one refinery cannot consume an unconnected storage inventory | **Done** (2026-11-10) |
 | 9. Paid surface foundations, placement preview, a straight road/ramp kit | **Done** (2026-11-12) |
-| 10. Generalized destinations; one wheeled hauler between two surface depots | Next |
-| 11. Local input/output transfers wired into real machine production | Partly: docked links and hand delivery feed real production; haulers are the missing carrier |
-| 12. Save/reload the complete route, inventories and working hauler; a blocked road | Partly: buffers, runs and depot stock save and reload |
+| 10. Generalized destinations; one wheeled hauler between two surface depots | **Done** (2026-11-12) |
+| 11. Local input/output transfers wired into real machine production | Mostly: docked links, hand delivery and haulers feed real production; a hauler can load a machine's output and unload into a machine's input |
+| 12. Save/reload the complete route, inventories and working hauler; a blocked road | Mostly: roads, buffers, runs, depot stock and haulers mid-trip save and reload; a removed road blocks the hauler and starves the machine (tested in the simulation, not yet as a scripted in-game run) |
 
 ## Item 8: what exists
 
@@ -93,6 +93,49 @@ panel still names the last structure type in road mode (the preview line carries
 
 ![A road across the yard and an 8 % ramp off its edge (tour shot 12)](milestone_1/12_road_and_ramp.png)
 
+## Item 10: what exists
+
+`Game/Hauler` (engine-free, like the factory; `Game/HaulerVisuals.cpp` places and draws haulers on
+`AStructuresActor`). The Godot drone's cargo program reduced to its surface core: a fixed loop.
+
+- **Assignment.** Build mode, key 6: LMB the depot or machine to load at, then where to unload; the
+  hauler costs 11 Iron Ingot (the Godot cargo hauler's core, two cargo pods and two wheel sets) + 10
+  Stone. RMB / X on a hauler dismantles it: half its cost and all its cargo come back, refused if that
+  would not fit in the pockets. God mode and the authored test site place it free.
+- **Destinations are structures.** A hauler stops just outside the footprint edge nearest the road
+  it arrives by and moves items with the factory's own `Collect` / `Deliver`, so counts are conserved
+  exactly as for hand delivery: it loads a depot's stock or a machine's output, unloads into a depot's
+  stock or a machine's input. It carries whatever the source holds that the target accepts (a
+  refinery takes only recipe inputs, so stone stays behind). Capacity 40; 10 items/s load and unload;
+  it leaves with a partial load when the source runs dry, and waits ("waiting: nothing at ...") when
+  there is nothing at all.
+- **Routes over the roads.** Road ends within 1 m are one junction; a road is an edge both ways
+  unless one-way. A stop or the hauler joins the network by standing on a road or by a straight
+  off-road leg of at most 16 m to a road end (two stops within 16 m need no road). Shortest path by
+  length (Dijkstra over the junctions). `FRoadSet` now has a revision that changes on every add,
+  remove and load; a hauler replans whenever it changes.
+- **Driving.** Kinematic along the path at 6 m/s, slower climbing (up to 45 % at the 12 % limit when
+  fully loaded), a little slower down steep ramps. Drawn on the road slab's surface where it is on a
+  road, else on the ground under it, pitched with the ramp.
+- **The broken route.** Remove a road and the hauler stops with "no route to Depot #3: no road
+  connects it" (its roof light turns red, amber while waiting for cargo, green working). The refinery
+  downstream runs dry. Rebuild the road and it replans and resumes.
+- **Site stock.** The planning view's view-only stock now includes what haulers carry, and lists each
+  hauler's loop, task, cargo and why it is blocked.
+- **Saves.** An optional `HAUL` section holds each hauler's loop, task, position, heading, cargo and
+  partial transfer; routes are replanned after loading. Older saves without the section load with no
+  haulers.
+- **Test site.** A pit-head depot at the ramp's top and a 17 m road across the yard to the ore depot
+  that feeds the refinery, with a hauler on the loop. Mined ore dropped at the pit-head depot (E) now
+  reaches the refinery by road and its ingots the ingot depot by the docked chain.
+
+Not done: a hauler cannot be reassigned (dismantle and build another); stops are not reserved, so two
+haulers at one stop overlap; there is no road-following for vehicles beyond the centre line (no lanes,
+no passing); a structure can be removed under a hauler's loop (the hauler then reports its source or
+target gone); the "13_hauler" tour shot seeds the pit-head depot rather than mining.
+
+![The yard hauler, loaded, on its way from the pit-head depot to the ore depot (tour shot 13)](milestone_1/13_hauler.png)
+
 ## Verification
 
 `Automation RunTests Stellar` (25 tests, all passing on 2026-11-12), including:
@@ -117,3 +160,11 @@ short or when a refund does not fit, Stone conserved over a build/dismantle sequ
 leaving a pad's edge, the graded bed within 0.15 m of the ramp's line) and `Stellar.Roads.SetAndSave`
 (lookup, nearest end, round trip, damaged data refused, roads through the world save, and a save with
 its `ROAD` section stripped still loading).
+
+Item 10 adds `Stellar.Haulers.Routing` (connected roads route end to end, from a road's middle, short
+hops without a road, a removed segment leaves no route and says why, rebuilt it routes again, one-way
+roads), `Stellar.Haulers.Loop` (100 ore delivered in three trips with iron conserved on every tick;
+removing the road stops deliveries and reports "no route", rebuilding it delivers the rest; a refinery
+target never receives stone) and `Stellar.Haulers.Save` (a hauler mid-trip round-trips and the reloaded
+one finishes the job identically, truncated data is refused, haulers through the world save, and a save
+with its `HAUL` section stripped still loading).

@@ -64,11 +64,14 @@ public:
 	bool NearestEnd(const FVector3d& P, double Radius, FVector3d& OutEnd, uint32* OutRoad = nullptr) const;
 
 	const TArray<FRoad>& All() const { return Items; }
+	/** Changes whenever a road is added, removed or loaded (haulers replan on it). Not saved. */
+	uint32 GetRevision() const { return Revision; }
 	void Serialize(FArchive& Ar);
 
 private:
 	TArray<FRoad> Items;
 	uint32 NextId = 1;
+	uint32 Revision = 1;
 };
 
 namespace Roads

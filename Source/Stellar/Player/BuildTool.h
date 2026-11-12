@@ -36,6 +36,9 @@ public:
 	bool bRoadStarted = false;
 	FVector3d RoadStart = FVector3d::ZeroVector;
 	FRoadCheck RoadPlacement;
+	/** Hauler mode (key 6): click the structure to load at, then the one to unload at. */
+	bool bHaulerMode = false;
+	uint32 HaulerSource = 0;
 
 	/** The naming dialog is open (input goes to it). */
 	bool IsRenaming() const { return RenameOverlay.IsValid(); }
@@ -71,7 +74,9 @@ private:
 	AAstronautPawn *Pawn() const;
 	/** Road mode's part of UpdateBuild. */
 	void UpdateRoad(const FPlayerKeys &Keys, const FVector3d &Hit, bool bInReachToPlace);
-	/** RMB / X: remove the hovered structure, or else the road under the hit, with its refund. */
+	/** Hauler mode's part of UpdateBuild. */
+	void UpdateHauler(const FPlayerKeys &Keys, const FVector3d &Hit, bool bInReachToPlace);
+	/** RMB / X: remove the hauler near the hit, else the hovered structure, else the road under the hit, with its refund. */
 	void RemoveAt(const FVector3d &Hit);
 
 	double BuildYawDeg = 0;

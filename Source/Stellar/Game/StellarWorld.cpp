@@ -266,6 +266,7 @@ void AStellarWorld::BuildTestSite()
 		Where.bValid = true; // authored: placed even where the check would ask for grading
 		Structures->Place(Where, M.Type);
 	}
+	Structures->PlaceSiteLogistics(TestSite); // milestone 1 item 10: the yard road and its hauler
 	bTestSite = true;
 	UE_LOG(LogStellar, Log, TEXT("Test site built in %.0f ms: %d edits, %d bricks (%.1f MB)"),
 		   (FPlatformTime::Seconds() - T0) * 1000.0, TestSite.Ops.Num(), Terrain->GetEdits()->NumBricks(),

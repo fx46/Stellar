@@ -466,6 +466,7 @@ FWorldSaveData AAstronautPawn::CaptureSave() const
 	D.Structures = Planet->GetStructures()->GetSet();
 	D.Factory = Planet->GetStructures()->GetFactory();
 	D.Roads = Planet->GetStructures()->GetRoads();
+	D.Haulers = Planet->GetStructures()->GetHaulers();
 	D.bSite = Planet->HasTestSite();
 	return D;
 }
@@ -478,7 +479,7 @@ void AAstronautPawn::ApplyLoaded(FWorldSaveData &D)
 		Terrain->MutableTerrain().Field.SetDeposits(
 			FTestSitePlan::Build(Terrain->GetTerrain(), Planet->SiteSurface, Planet->SiteUp, Planet->SiteForward).Deposits);
 	AStructuresActor *S = Planet->GetStructures();
-	S->Restore(MoveTemp(D.Structures), MoveTemp(D.Factory), MoveTemp(D.Roads));
+	S->Restore(MoveTemp(D.Structures), MoveTemp(D.Factory), MoveTemp(D.Roads), MoveTemp(D.Haulers));
 	Sculpt->InvalidateCursor();
 	SetMode(EViewMode::Walk, Cast<APlayerController>(GetController()), false);
 	State = FCharacterState();

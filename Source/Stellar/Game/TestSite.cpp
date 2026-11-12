@@ -166,5 +166,12 @@ FTestSitePlan FTestSitePlan::Build(const FPlanetTerrain& Terrain, const FVector3
 	// carried to the first depot.
 	S.Structures.Add({ EStructureType::Refinery, S.At(21, 15, 0), -S.Forward });
 	S.Structures.Add({ EStructureType::Depot, S.At(14, 15, 0), S.Forward });
+	// Milestone 1 item 10: a pit-head depot at the ramp's top, where mined ore is dropped, and a
+	// road across the yard to the ore depot; a hauler runs the loop. Remove the road and the
+	// refinery starves; rebuild it and the loop resumes.
+	S.Structures.Add({ EStructureType::Depot, S.At(6, -14, 0), S.Forward });
+	S.Roads.Add({ S.At(10, -6, 0), S.At(22, 6, 0) });
+	S.HaulerSource = S.At(6, -14, 0);
+	S.HaulerTarget = S.At(28, 15, 0);
 	return S;
 }

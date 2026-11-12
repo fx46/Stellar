@@ -340,6 +340,28 @@ void AStellarAutomation::BuildShots()
 	}));
 	Steps.Add(WaitIdle(6));
 	Steps.Add(Shot(TEXT("12_road_and_ramp")));
+	// Milestone 1 item 10: the yard hauler. Ore dropped at the pit-head depot goes by road to the
+	// ore depot that feeds the refinery. The shot comes about 6 s after the ore arrives (4 s of
+	// loading, then some 10 m along the road), from beside the road's middle.
+	Steps.Add(Do([P, S]() { P()->DirectFreeCam(S.At(25, -8, 6), S.At(15, 0, 0.5)); }));
+	Steps.Add(WaitIdle(4));
+	Steps.Add(Do([W, S]() {
+		AStructuresActor *St = W->GetStructures();
+		if (const FStructure *Pit = St->GetSet().At(S.HaulerSource))
+		{
+			FInventory Carrier;
+			Carrier.Add(EItemType::IronOre, 80);
+			St->GetFactory().Deliver(Carrier, Pit->Id, EItemType::IronOre, 80);
+		}
+	}));
+	Steps.Add(WaitIdle(6));
+	Steps.Add(Do([W]() {
+		const AStructuresActor *St = W->GetStructures();
+		for (const FHauler &H : St->GetHaulers().All())
+			for (const FString &Line : St->GetHaulers().Describe(H.Id, St->GetSet()))
+				UE_LOG(LogStellar, Display, TEXT("Tour hauler: %s"), *Line);
+	}));
+	Steps.Add(Shot(TEXT("13_hauler")));
 }
 
 // ---------------- the technical gate ----------------

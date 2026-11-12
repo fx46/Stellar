@@ -19,6 +19,8 @@ struct FWorldSaveData
 	FFactory Factory;
 	/** Road segments (milestone 1, item 9); their graded beds are in Edits. */
 	FRoadSet Roads;
+	/** Haulers (milestone 1, item 10): loop, task, position and cargo; routes are replanned. */
+	FHaulerSet Haulers;
 };
 struct FWorldSaveContext
 {
