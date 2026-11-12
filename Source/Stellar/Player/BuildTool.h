@@ -1,0 +1,71 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Components/ActorComponent.h"
+#include "Game/Structures.h"
+#include "BuildTool.generated.h"
+
+class AAstronautPawn;
+class SWidget;
+struct FPlayerKeys;
+
+/**
+ * Construction and structure interaction: build mode (type, rotation, snapping, the placement
+ * preview, LMB place, RMB / X remove), inspect lines, selection in the planning view, hand
+ * delivery to depots and machines (E / Shift+E), and the beacon naming dialog.
+ */
+UCLASS()
+class STELLAR_API UAstronautBuildTool : public UActorComponent
+{
+	GENERATED_BODY()
+
+public:
+	UAstronautBuildTool();
+
+	// ---- state the HUD reads (through the pawn) ----
+	bool bBuildMode = false;
+	bool bSnap = true;
+	EStructureType BuildType = EStructureType::FoundationPad;
+	FPlacementCheck Placement;
+	bool bPlacementTarget = false;
+	uint32 Selected = 0;
+	/** What is under the planning cursor (or the crosshair, when inspecting), line by line. */
+	TArray<FString> Inspect;
+
+	/** The naming dialog is open (input goes to it). */
+	bool IsRenaming() const { return RenameOverlay.IsValid(); }
+
+	// ---- keys ----
+	void ToggleBuildMode();
+	/** 1-4 choose the type, R / Shift+R rotate (build mode, without Ctrl). */
+	void HandleBuildKeys(const FPlayerKeys &Keys, bool bShift);
+	void ToggleSnap();
+	/** Wheel in build mode: rotate. */
+	void ScrollRotate(int32 Wheel) { BuildYawDeg += Wheel * 15; }
+
+	// ---- per frame ----
+	/** Inspect lines and the hovered structure for what the view hits (planning view or build mode). */
+	void UpdateInspect(const FVector3d &Hit, bool bHit);
+	/** Walking: the depot or machine in front of the astronaut, and E / Shift+E to deliver or collect. */
+	void UpdateInteract(const FPlayerKeys &Keys);
+	/** Build mode: preview at the hit, place and remove. bInReachToPlace: whether the hit is close enough. */
+	void UpdateBuild(const FPlayerKeys &Keys, const FVector3d &Hit, bool bHit, bool bInReachToPlace);
+	/** Not building: no preview. */
+	void HidePreview();
+	/** Planning view LMB: select what is hovered. */
+	void SelectHovered();
+	/** Clear the selection (changing views). */
+	void ClearSelection();
+
+	/** N: rename the selected or hovered survey beacon in a small dialog. */
+	void RenameBeacon();
+	/** Close the dialog without saving (ending play). */
+	void CloseRename();
+
+private:
+	AAstronautPawn *Pawn() const;
+
+	double BuildYawDeg = 0;
+	uint32 Hovered = 0;
+	TSharedPtr<SWidget> RenameOverlay;
+};

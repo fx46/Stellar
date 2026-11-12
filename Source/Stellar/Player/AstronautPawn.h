@@ -3,9 +3,12 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Pawn.h"
 #include "Player/CharacterMotion.h"
+#include "Player/AstronautViews.h"
+#include "Player/SculptTool.h"
+#include "Player/BuildTool.h"
+#include "Player/AstronautSaves.h"
 #include "Game/Items.h"
 #include "Game/WorldSave.h"
-#include "Async/Future.h"
 #include "Game/Structures.h"
 #include "Terrain/PlanetField.h"
 #include "AstronautPawn.generated.h"
@@ -15,7 +18,7 @@ class USpotLightComponent;
 class UProceduralMeshComponent;
 class APlanetTerrainActor;
 class AStellarWorld;
-class SWidget;
+struct FPlayerKeys;
 
 /** A short message on the HUD ("+3 Iron Ore", "Saved"). */
 struct FHudToast
@@ -42,132 +45,66 @@ enum class EViewMode : uint8
  * placement. Motion runs against the density field in the planet frame at a fixed 120 Hz and
  * keeps running in every view, so switching views never pauses the simulation.
  *
- * Input is read straight from the player controller (no input assets); see the README's controls.
+ * The pawn owns the body (motion, suit, pockets), the view mode and camera, and the order of a
+ * frame. Its parts, each driven from Tick in a fixed order:
+ * - UAstronautViews: the free camera and the planning view,
+ * - UAstronautSculptTool: the terrain brush and grading,
+ * - UAstronautBuildTool: build mode, inspection, selection, hand delivery, beacon names,
+ * - UAstronautSaves: saving and loading.
+ * Key bindings live in AstronautInput.cpp and read keys through FPlayerKeys (no input assets);
+ * see the README's controls.
  */
 UCLASS()
 class STELLAR_API AAstronautPawn : public APawn
 {
 	GENERATED_BODY()
 
+	friend class UAstronautViews;
+	friend class UAstronautSculptTool;
+	friend class UAstronautBuildTool;
+	friend class UAstronautSaves;
+
   public:
 	AAstronautPawn();
 
 	virtual void Tick(float DeltaSeconds) override;
 
+	/** How far a structure can be placed from the astronaut in the walking view. */
+	static constexpr double BuildReach = 16.0;
+
 	// ---- state the HUD reads ----
-	const FCharacterState &GetMotionState() const
-	{
-		return State;
-	}
-	const FSuit &GetSuit() const
-	{
-		return Suit;
-	}
-	const FInventory &GetInventory() const
-	{
-		return Inventory;
-	}
-	const TArray<FHudToast> &GetToasts() const
-	{
-		return Toasts;
-	}
-	EViewMode GetViewMode() const
-	{
-		return Mode;
-	}
-	bool IsFreeCam() const
-	{
-		return Mode == EViewMode::FreeCam;
-	}
-	bool IsFlying() const
-	{
-		return bFlightActive;
-	}
-	bool ShowHints() const
-	{
-		return bShowHints;
-	}
-	bool ShowPerf() const
-	{
-		return bShowPerf;
-	}
-	double AltitudeAboveGround() const
-	{
-		return Altitude;
-	}
-	double GroundSpeed() const
-	{
-		return State.Velocity.Length();
-	}
-	double FreeCamSpeed() const
-	{
-		return LastFreeCamSpeed;
-	}
+	const FCharacterState &GetMotionState() const { return State; }
+	const FSuit &GetSuit() const { return Suit; }
+	const FInventory &GetInventory() const { return Inventory; }
+	const TArray<FHudToast> &GetToasts() const { return Toasts; }
+	EViewMode GetViewMode() const { return Mode; }
+	bool IsFreeCam() const { return Mode == EViewMode::FreeCam; }
+	bool IsFlying() const { return bFlightActive; }
+	bool ShowHints() const { return bShowHints; }
+	bool ShowPerf() const { return bShowPerf; }
+	double AltitudeAboveGround() const { return Altitude; }
+	double GroundSpeed() const { return State.Velocity.Length(); }
+	double FreeCamSpeed() const { return Views->LastFreeCamSpeed; }
 	double DistanceFromSite() const;
-	double BrushPace() const;
-	double BrushRadius() const;
-	double BiteProgress() const
-	{
-		return FMath::Clamp(DigWork, 0.0, 1.0);
-	}
-	bool IsBrushAimed() const
-	{
-		return bAimed;
-	}
-	bool IsBrushInReach() const
-	{
-		return bInReach;
-	}
-	const FGeoSample &AimedRock() const
-	{
-		return AimRock;
-	}
-	const FString &ToolStatus() const
-	{
-		return Status;
-	}
-	bool IsBuildMode() const
-	{
-		return bBuildMode;
-	}
-	bool IsSnapping() const
-	{
-		return bSnap;
-	}
-	EStructureType GetBuildType() const
-	{
-		return BuildType;
-	}
-	const FPlacementCheck &GetPlacement() const
-	{
-		return Placement;
-	}
-	bool HasPlacementTarget() const
-	{
-		return bPlacementTarget;
-	}
+	double BrushPace() const { return Sculpt->Pace(); }
+	double BrushRadius() const { return Sculpt->Radius(); }
+	double BiteProgress() const { return Sculpt->Progress(); }
+	bool IsBrushAimed() const { return Sculpt->IsAimed(); }
+	bool IsBrushInReach() const { return Sculpt->IsInReach(); }
+	const FGeoSample &AimedRock() const { return Sculpt->AimedRock(); }
+	const FString &ToolStatus() const { return Sculpt->GetStatus(); }
+	bool IsBuildMode() const { return Build->bBuildMode; }
+	bool IsSnapping() const { return Build->bSnap; }
+	EStructureType GetBuildType() const { return Build->BuildType; }
+	const FPlacementCheck &GetPlacement() const { return Build->Placement; }
+	bool HasPlacementTarget() const { return Build->bPlacementTarget; }
 	/** What is under the planning cursor (or the crosshair, when inspecting), line by line. */
-	const TArray<FString> &GetInspect() const
-	{
-		return Inspect;
-	}
-	uint32 GetSelected() const
-	{
-		return Selected;
-	}
-	bool IsLampOn() const
-	{
-		return bLamp;
-	}
+	const TArray<FString> &GetInspect() const { return Build->Inspect; }
+	uint32 GetSelected() const { return Build->Selected; }
+	bool IsLampOn() const { return bLamp; }
 	void SetLampOn(bool bOn);
-	APlanetTerrainActor *GetTerrain() const
-	{
-		return Terrain;
-	}
-	AStellarWorld *GetPlanet() const
-	{
-		return Planet;
-	}
+	APlanetTerrainActor *GetTerrain() const { return Terrain; }
+	AStellarWorld *GetPlanet() const { return Planet; }
 
 	// ---- director: what the automated trial and screenshot tours drive ----
 	/** Hand control to automation (no mouse look or keys) or back. */
@@ -182,18 +119,12 @@ class STELLAR_API AAstronautPawn : public APawn
 	void DirectReturn();
 	/** Dig where the view points (one god-mode bite); false if the terrain is busy or nothing is aimed. */
 	bool DirectBite(double Radius, double Depth);
-	bool SaveTo(const FString &Path, FString &OutError);
-	bool LoadFrom(const FString &Path, FString &OutError);
-	bool BeginSaveTo(const FString &Path);
-	bool BeginLoadFrom(const FString &Path);
-	bool LastSaveLoadSucceeded() const
-	{
-		return bLastIOSuccess;
-	}
-	bool IsSaveLoadPending() const
-	{
-		return bQueuedSave || SaveJob.IsValid() || LoadJob.IsValid();
-	}
+	bool SaveTo(const FString &Path, FString &OutError) { return Saves->SaveTo(Path, OutError); }
+	bool LoadFrom(const FString &Path, FString &OutError) { return Saves->LoadFrom(Path, OutError); }
+	bool BeginSaveTo(const FString &Path) { return Saves->BeginSaveTo(Path); }
+	bool BeginLoadFrom(const FString &Path) { return Saves->BeginLoadFrom(Path); }
+	bool LastSaveLoadSucceeded() const { return Saves->LastSucceeded(); }
+	bool IsSaveLoadPending() const { return Saves->IsPending(); }
 	FVector3d EyePosition() const;
 	FVector3d ViewForward() const;
 
@@ -203,18 +134,12 @@ class STELLAR_API AAstronautPawn : public APawn
 
   private:
 	void PlaceAtSite();
-	void HandleInput(APlayerController *PC, float Dt);
-	void StepMotion(APlayerController *PC, double Dt, bool bInput);
-	void UpdateFreeCam(APlayerController *PC, double Dt);
-	void UpdatePlanning(APlayerController *PC, double Dt);
-	void UpdateTool(APlayerController *PC, double Dt);
-	void UpdateBuild(APlayerController *PC, const FVector3d &Hit, bool bHit, bool bInReachToPlace);
-	void UpdateInspect(const FVector3d &Hit, bool bHit);
-	/** Walking: the depot or machine in front of the astronaut, and E / Shift+E to deliver or collect. */
-	void UpdateInteract(APlayerController *PC);
+	/** Key bindings (AstronautInput.cpp). */
+	void HandleInput(const FPlayerKeys &Keys, float Dt);
+	void StepMotion(const FPlayerKeys &Keys, double Dt, bool bInput);
+	/** Aim from the active view, then hand the hit to the build tool or the sculpt tool. */
+	void UpdateTools(const FPlayerKeys &Keys, double Dt);
 	void UpdateCamera(double Dt);
-	void DrawCursor(const FVector3d &Center, const FVector3d &Normal, double Radius, double Progress, bool bReady);
-	void HideCursor();
 	void Toast(const FString &Text, const FLinearColor &Color = FLinearColor::White);
 	void DropToGround();
 	void SetMode(EViewMode NewMode, APlayerController *PC, bool bFastTravel = true);
@@ -222,22 +147,14 @@ class STELLAR_API AAstronautPawn : public APawn
 	bool SubmitEdit(const struct FEditOp &Op, bool bPayPower);
 	double WorldDensity(const FVector3d &P) const;
 	FVector3d WorldNormal(const FVector3d &P) const;
-	void RenameBeacon();
-	FVector3d PlanningEye() const;
-
-	void SaveGame();
-	void LoadGame();
-	FWorldSaveData CaptureSave() const;
-	void ApplyLoaded(FWorldSaveData &Data);
-	void PollSaveLoad();
-	FString SavePath() const;
-	FString RecoveredSavePath;
-	FString PendingIOPath;
-	bool bQueuedSave = false;
-	bool bLastIOSuccess = true;
-	TFuture<FWorldSaveResult> SaveJob, LoadJob;
-
 	FVector3d ViewRight() const;
+	/** An asynchronous load is in flight: input and tools are held. */
+	bool IsLoading() const { return Saves->IsLoading(); }
+
+	/** Everything a save records about the player and the world. */
+	FWorldSaveData CaptureSave() const;
+	/** Replace the world and the player with a loaded save. */
+	void ApplyLoaded(FWorldSaveData &Data);
 
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UCameraComponent> Camera;
@@ -245,8 +162,18 @@ class STELLAR_API AAstronautPawn : public APawn
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<USpotLightComponent> Lamp;
 
+	/** The sculpt brush's contour on the ground (drawn by the sculpt tool). */
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UProceduralMeshComponent> Cursor;
+
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UAstronautViews> Views;
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UAstronautSculptTool> Sculpt;
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UAstronautBuildTool> Build;
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UAstronautSaves> Saves;
 
 	UPROPERTY(Transient)
 	TObjectPtr<APlanetTerrainActor> Terrain;
@@ -273,50 +200,8 @@ class STELLAR_API AAstronautPawn : public APawn
 	double StepAccumulator = 0;
 	double Altitude = 0;
 
-	FVector3d FreeCamPosition = FVector3d::ZeroVector;
-	double FreeCamBoost = 1;
-	double LastFreeCamSpeed = 0;
-
-	// ---- planning view ----
-	FVector3d PlanFocus = FVector3d::ZeroVector;
-	FVector3d PlanHeading = FVector3d(1, 0, 0);
-	double PlanDistance = 45;
-	double PlanPitch = -0.95;
-
-	// ---- the sculpt brush ----
-	double PaceSetting = 1;
-	double RadiusSetting = 2.5;
-	double DigWork = 0;
-	bool bAimed = false;
-	bool bInReach = false;
-	FVector3d BrushNormal = FVector3d(0, 0, 1);
-	FGeoSample AimRock;
-	FString Status;
-	FVector3d CursorCenter = FVector3d::ZeroVector, CursorNormal = FVector3d::ZeroVector;
-	double CursorRadius = -1, CursorWidth = -1;
-	uint32 CursorVersion = MAX_uint32;
-	FColor CursorColor = FColor::Transparent;
-	int32 CursorSegments = -1;
-	TArray<FVector> CursorVerts[2], CursorNormals[2];
-	TArray<FColor> CursorColors[2];
-	TArray<int32> CursorTriangles[2];
-	/** Grading: the plane point fixed when Ctrl+RMB went down. */
-	bool bGrading = false;
-	FVector3d GradePoint = FVector3d::ZeroVector;
-
-	// ---- building ----
-	bool bBuildMode = false;
-	bool bSnap = true;
+	/** This frame's first tool click went to capturing the mouse (or a dialog is open). */
 	bool bToolClickConsumed = false;
-	TSharedPtr<SWidget> RenameOverlay;
-	EStructureType BuildType = EStructureType::FoundationPad;
-	double BuildYawDeg = 0;
-	FPlacementCheck Placement;
-	bool bPlacementTarget = false;
-	uint32 Selected = 0;
-	uint32 Hovered = 0;
-	TArray<FString> Inspect;
-
 	bool bLamp = false;
 	bool bShowHints = true;
 	bool bShowPerf = false;
