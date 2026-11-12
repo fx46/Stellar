@@ -188,3 +188,28 @@ Decision: no measurable cost and correct shadows, so the on-screen message is tu
 (`r.Shadow.Virtual.AllowScreenOverflowMessages=0` in `[SystemSettings]`); it was covering the
 screenshot tours. Overflows are still logged once per type as LogRenderer warnings. The real lever
 is fewer, larger or Nanite terrain primitives: the terrain draw-count work in the backlog.
+
+## Quick A/B benchmark, 2026-11-12
+
+`-quickbench=<dir>` measures about 26 s in three phases and quits (about 45 s with editor start):
+`site` (8 s at rest at eye height on the start site), `travel` (12 s of free camera at 150 m over
+the ground at 250 m/s, so terrain keeps streaming and remeshing) and `far` (6 s at rest where the
+flight ends, after the terrain settles). `report.md` gives p50 / p95 per phase for the wall frame
+and the game, render, RHI and GPU thread times; `frames.csv` holds every frame.
+
+`Scripts/quick_ab.ps1 -A <other checkout>\Stellar.uproject -B .\Stellar.uproject -Out <dir>` runs
+the two builds alternately (three pairs by default, about 4.5 minutes) and prints each run and the
+median of runs per side (`Scripts/quick_summary.py`). Same-build runs differ by about 0.1-0.2 ms,
+so three pairs resolve about 0.1 ms; runs from different sessions can differ by 0.5 ms, which is
+how the "frame time regression" of 160c191 turned out to be drift. Close GPU-heavy applications
+first: a game left running made every timing run that afternoon two to four times slower.
+
+Current build against 160c191, ray tracing on (median of three runs, ms):
+
+| phase | 160c191 frame / game / render / RHI / GPU | current frame / game / render / RHI / GPU |
+|---|---|---|
+| site | 4.83 / 1.28 / 4.83 / 2.30 / 3.55 | 4.73 / 1.30 / 4.71 / 2.23 / 3.56 |
+| travel | 5.26 / 1.24 / 5.26 / 2.17 / 2.78 | 5.18 / 1.26 / 5.19 / 2.08 / 2.76 |
+| far | 4.41 / 1.25 / 4.38 / 2.20 / 3.05 | 4.40 / 1.32 / 4.39 / 2.20 / 3.06 |
+
+The frame is render-thread bound: render thread time tracks the wall frame in every phase.

@@ -70,14 +70,12 @@ no sound.
 - [x] **Time of day.** Done 2026-11-11: `stellar.DayMinutes` (off by default).
 - [x] **Golden hour foreground.** Done 2026-11-12: at low sun the sky light and exposure lift above
   ground (not in caves), and the sky light fills the dust haze.
-- [ ] **Whole-trial frame times rose by about 0.5 ms** between 612494c and 160c191 (8-lap p50 / p95
-  4.41-4.50 / 5.75-6.25 to 5.01 / 7.37 ms; per-stop p95 at most 6.4 ms). It is a fixed per-frame cost:
-  the settled phase rose too (p50 3.70 to 4.24). Ruled out: ray tracing (the faster run had it on),
-  the golden-hour lift (writes only on change), plume CPU work (no tick), the structures tick. Not yet
-  measured cleanly: the timing runs on 2026-11-12 overlapped another GPU-heavy application. Next:
-  alternate 612494c and 160c191 `-noraytracing` trials on a quiet machine, then plumes hidden
-  (`ShowFlag.Translucency 0`), comparing the settled phase's new game/render/RHI/GPU columns in
-  `frames.csv`.
+- [x] ~~Whole-trial frame times rose by about 0.5 ms~~ between 612494c and 160c191: not a regression.
+  Alternating A/B runs on a quiet machine (2026-11-12) show the two builds equal within noise with
+  ray tracing off and on, and the current build (hauler, wear) equal to 160c191 within about 0.1 ms on
+  every thread. The 0.5 ms was session-to-session drift between two 8-lap trials hours apart. Compare
+  builds with `Scripts/quick_ab.ps1` (alternating `-quickbench` runs, about 45 s each), never with
+  trials from different sessions.
 - [ ] **Section view for underground sites.** `MOODBOARD.md` says it is needed; nothing schedules it.
 
 ## Engine use

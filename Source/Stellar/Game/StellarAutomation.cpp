@@ -52,16 +52,18 @@ AStellarAutomation::AStellarAutomation()
 
 void AStellarAutomation::StartIfRequested(UWorld *World)
 {
-	FString Shots, Trial, Visual;
+	FString Shots, Trial, Visual, Quick;
+	const bool bQuick = FParse::Value(FCommandLine::Get(), TEXT("-quickbench="), Quick);
 	const bool bVisual = FParse::Value(FCommandLine::Get(), TEXT("-visualbench="), Visual);
 	const bool bShots = FParse::Value(FCommandLine::Get(), TEXT("-shots="), Shots);
 	const bool bTrialRun = FParse::Value(FCommandLine::Get(), TEXT("-trial="), Trial);
-	if (!bShots && !bTrialRun && !bVisual)
+	if (!bShots && !bTrialRun && !bVisual && !bQuick)
 		return;
 	AStellarAutomation *A = World->SpawnActor<AStellarAutomation>();
-	A->bTrial = bTrialRun;
-	A->bVisualBench = bVisual;
-	A->Folder = bVisual ? Visual : bTrialRun ? Trial : Shots;
+	A->bQuickBench = bQuick;
+	A->bTrial = bTrialRun && !bQuick;
+	A->bVisualBench = bVisual && !bQuick;
+	A->Folder = bQuick ? Quick : bVisual ? Visual : bTrialRun ? Trial : Shots;
 	IFileManager::Get().MakeDirectory(*A->Folder, true);
 	A->Started = FPlatformTime::Seconds();
 }
@@ -134,7 +136,9 @@ void AStellarAutomation::Tick(float DeltaSeconds)
 	if (Steps.Num() == 0)
 	{
 		P->SetAutomated(true);
-		if (bVisualBench)
+		if (bQuickBench)
+			BuildQuickBench();
+		else if (bVisualBench)
 			BuildVisualBench();
 		else if (bTrial)
 			BuildTrial();
@@ -151,7 +155,7 @@ void AStellarAutomation::Tick(float DeltaSeconds)
 		if (GPU > 0)
 			VisualSamples[VisualAt].GPU.Add(GPU);
 	}
-	if (bTrial)
+	if (bTrial || bQuickBench)
 	{
 		AllFrames.Add(WallMs);
 		// Thread times (the previous frame's, as stat unit shows them): unlike wall time they do not
@@ -182,6 +186,8 @@ void AStellarAutomation::Finish()
 		WriteReport();
 	if (bVisualBench)
 		WriteVisualBench();
+	if (bQuickBench)
+		WriteQuickBench();
 	UE_LOG(LogStellar, Log, TEXT("Automation finished (%s)"),
 		   bTrial ? (bAllPass ? TEXT("trial: ALL PASS") : TEXT("trial: FAILURES")) : TEXT("shots"));
 	FPlatformMisc::RequestExit(false);
@@ -712,4 +718,82 @@ void AStellarAutomation::WriteVisualBench()
 	}
 	FFileHelper::SaveStringToFile(Md, *(Folder / TEXT("report.md")));
 	FFileHelper::SaveStringToFile(Csv, *(Folder / TEXT("frames.csv")));
+}
+
+// ---------------- the quick A/B benchmark ----------------
+
+void AStellarAutomation::BuildQuickBench()
+{
+	// About 30 s of measurement for comparing two builds (run them alternately): the frame at rest
+	// at the site, a fixed low flight that keeps terrain streaming and remeshing, and the frame at
+	// rest where the flight ends. Phases site / travel / far in frames.csv and report.md.
+	AStellarWorld *W = Pawn()->GetPlanet();
+	AAstronautPawn *P = Pawn();
+	const FVector3d Site = W->SiteSurface, Up = W->SiteUp, Fwd = W->SiteForward;
+	const double R = P->GetTerrain()->RadiusMeters;
+	constexpr double TravelSeconds = 12, Speed = 250, Height = 150;
+	auto Along = [Site, Up, Fwd, R](double Metres) {
+		const double A = Metres / R;
+		return (Site.GetSafeNormal() * FMath::Cos(A) + Fwd * FMath::Sin(A)).GetSafeNormal();
+	};
+	auto Measure = [this](const TCHAR *Name, double Seconds) {
+		Steps.Add(Do([this, Name]() { Phase = Name; }));
+		Steps.Add([this, Seconds](double) { return StepTime >= Seconds; });
+		Steps.Add(Do([this]() { Phase = TEXT("idle"); }));
+	};
+
+	Steps.Add(Do([P, Site, Fwd]() { P->DirectWalk(Site, Fwd, 0); }));
+	Steps.Add(WaitIdle(2));
+	Measure(TEXT("site"), 8);
+	Steps.Add(Do([this]() { Phase = TEXT("travel"); }));
+	Steps.Add([this, P, Along, R, Up](double) {
+		const double D = StepTime * Speed;
+		const FVector3d Dir = Along(D), Ahead = Along(D + 400);
+		const double Ground = P->GetTerrain()->GetTerrain().SurfaceAt(Dir * R).Length();
+		P->DirectFreeCam(Dir * (Ground + Height), Ahead * Ground);
+		return StepTime >= TravelSeconds;
+	});
+	Steps.Add(Do([this, P, Along, R]() {
+		Phase = TEXT("idle");
+		const FVector3d End = P->GetTerrain()->GetTerrain().SurfaceAt(Along(TravelSeconds * Speed) * R);
+		const FVector3d Next = P->GetTerrain()->GetTerrain().SurfaceAt(Along(TravelSeconds * Speed + 100) * R);
+		P->DirectWalk(End, (Next - End).GetSafeNormal(), 0);
+	}));
+	Steps.Add(WaitIdle(1));
+	Measure(TEXT("far"), 6);
+}
+
+void AStellarAutomation::WriteQuickBench()
+{
+	TMap<FString, TArray<TArray<float>>> ByPhase; // phase -> column -> samples
+	static const TCHAR *Columns[] = {TEXT("frame"), TEXT("game"), TEXT("render"), TEXT("rhi"), TEXT("gpu")};
+	for (const FString &Row : FrameRows)
+	{
+		TArray<FString> F;
+		Row.ParseIntoArray(F, TEXT(","));
+		if (F.Num() < 7 || (F[1] != TEXT("site") && F[1] != TEXT("travel") && F[1] != TEXT("far")))
+			continue;
+		TArray<TArray<float>> &Cols = ByPhase.FindOrAdd(F[1]);
+		Cols.SetNum(5);
+		for (int32 C = 0; C < 5; C++)
+			Cols[C].Add(FCString::Atof(*F[2 + C]));
+	}
+	FString Out = TEXT("# Quick benchmark\n\nPer phase: p50 / p95 ms. Compare builds with alternating runs on a quiet machine.\n\n| phase | frames |");
+	for (const TCHAR *C : Columns)
+		Out += FString::Printf(TEXT(" %s |"), C);
+	Out += TEXT("\n|---|---|---|---|---|---|---|\n");
+	for (const TCHAR *Name : {TEXT("site"), TEXT("travel"), TEXT("far")})
+		if (TArray<TArray<float>> *Cols = ByPhase.Find(Name))
+		{
+			Out += FString::Printf(TEXT("| %s | %d |"), Name, (*Cols)[0].Num());
+			for (TArray<float> &V : *Cols)
+				Out += FString::Printf(TEXT(" %.2f / %.2f |"), Percentile(V, 0.5), Percentile(V, 0.95));
+			Out += TEXT("\n");
+		}
+	FFileHelper::SaveStringToFile(Out, *(Folder / TEXT("report.md")));
+	FString Csv = TEXT("seconds,phase,frame_ms,game_ms,render_ms,rhi_ms,gpu_ms\n");
+	for (const FString &Row : FrameRows)
+		Csv += Row + TEXT("\n");
+	FFileHelper::SaveStringToFile(Csv, *(Folder / TEXT("frames.csv")));
+	UE_LOG(LogStellar, Display, TEXT("Quick benchmark written to %s (%.0f s)"), *Folder, FPlatformTime::Seconds() - Started);
 }

@@ -39,6 +39,8 @@ class STELLAR_API AStellarAutomation : public AActor
 	void BuildVisualBench();
 	void WriteVisualBench();
 	void BuildTrial();
+	void BuildQuickBench();
+	void WriteQuickBench();
 	/** Steps that wait until the terrain (and edits) are idle for a while. */
 	FStep WaitIdle(double MinSeconds, double *OutWaited = nullptr);
 	FStep Shot(const FString &Name);
@@ -50,6 +52,7 @@ class STELLAR_API AStellarAutomation : public AActor
 	FString Folder;
 	bool bTrial = false;
 	bool bVisualBench = false;
+	bool bQuickBench = false;
 	struct FVisualSample
 	{
 		FString Name;
