@@ -120,6 +120,8 @@ class STELLAR_API AStellarWorld : public AActor
 	void AddDust(USceneComponent *Parent, double Scale);
 	/** Fade the site's dust haze with the camera's altitude and distance from the site. */
 	void UpdateHaze();
+	/** The day cycle (stellar.DayMinutes): moves the sun; true while it runs. */
+	bool AdvanceDay(double DeltaSeconds);
 	USceneComponent *Group(double Forward, double Side, float YawDeg, double Sink = 0.05);
 
 	UPROPERTY(VisibleAnywhere)
@@ -181,6 +183,9 @@ class STELLAR_API AStellarWorld : public AActor
 	/** The haze weight last applied (0 none, 1 full), so fog parameters change only when it moves. */
 	float HazeWeight = -1.f;
 	double SunElevationDeg = 17, SunAzimuthDeg = 65;
+	double HourAngle = 0;
+	bool bHourAngleValid = false;
+	double LastSkyCapture = 0;
 	bool bTestSite = false;
 	FTestSitePlan TestSite;
 };

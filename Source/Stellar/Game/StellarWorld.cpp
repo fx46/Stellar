@@ -21,11 +21,17 @@
 #include "EngineUtils.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "HAL/PlatformTime.h"
+#include "HAL/IConsoleManager.h"
 
 using Stellar::UU;
 
 namespace
 {
+	/** Minutes per full day; 0 holds the sun still (the default: tours and benches set it themselves). */
+	TAutoConsoleVariable<float> CVarDayMinutes(TEXT("stellar.DayMinutes"), 0.f,
+		TEXT("Length of a full day-night cycle in minutes; 0 keeps the sun where it is."), ECVF_Default);
+	/** The site's latitude for the sun's path: a low southern arc at golden hour, never overhead. */
+	constexpr double SiteLatitudeDeg = 35.0;
 	// The site's dust haze (moodboard images 9-11, 14, 22: machines fading into ochre air).
 	constexpr float HazeDensity = 0.016f;
 	/** Unreal's falloff is per 1000 uu: 0.035 is a scale height of about 1000 / 0.035 cm = 285 m,
@@ -430,12 +436,46 @@ void AStellarWorld::PlaceStandIns()
 void AStellarWorld::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
-	if (bSkyDirty && Terrain && Terrain->HasTerrain())
+	const bool bCycling = AdvanceDay(DeltaSeconds);
+	// A recapture costs a few milliseconds: while the sun moves on its own, at most every 2 s.
+	const double Now = FPlatformTime::Seconds();
+	if (bSkyDirty && Terrain && Terrain->HasTerrain() && (!bCycling || Now - LastSkyCapture >= 2.0))
 	{
 		SkyLight->RecaptureSky();
 		bSkyDirty = false;
+		LastSkyCapture = Now;
 	}
 	UpdateHaze();
+}
+
+bool AStellarWorld::AdvanceDay(double DeltaSeconds)
+{
+	const double Minutes = CVarDayMinutes.GetValueOnGameThread();
+	if (Minutes <= 0.0)
+	{
+		bHourAngleValid = false;
+		return false;
+	}
+	const double Lat = FMath::DegreesToRadians(SiteLatitudeDeg);
+	if (!bHourAngleValid)
+	{
+		// Start from the sun as it is: the afternoon hour angle with its elevation (an equinox
+		// path, declination 0: sin(elevation) = cos(latitude) cos(hour angle)).
+		const double SinE = FMath::Sin(FMath::DegreesToRadians(SunElevationDeg));
+		HourAngle = FMath::Acos(FMath::Clamp(SinE / FMath::Cos(Lat), -1.0, 1.0));
+		bHourAngleValid = true;
+	}
+	HourAngle = FMath::Fmod(HourAngle + DeltaSeconds * UE_DOUBLE_TWO_PI / (Minutes * 60.0), UE_DOUBLE_TWO_PI);
+	// Local frame: the site's forward is north, its right east. The sun crosses the southern sky.
+	const double Up = FMath::Cos(Lat) * FMath::Cos(HourAngle);
+	const double North = -FMath::Sin(Lat) * FMath::Cos(HourAngle);
+	const double East = -FMath::Sin(HourAngle);
+	const double Elevation = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(Up, -1.0, 1.0)));
+	const double Azimuth = FMath::RadiansToDegrees(FMath::Atan2(East, North));
+	// Skip imperceptible steps; SetSun clamps night to -10 degrees (dusk light, not darkness).
+	if (FMath::Abs(Elevation - SunElevationDeg) + FMath::Abs(FMath::FindDeltaAngleDegrees(SunAzimuthDeg, Azimuth)) >= 0.05)
+		SetSun(Elevation, Azimuth);
+	return true;
 }
 
 void AStellarWorld::UpdateHaze()
