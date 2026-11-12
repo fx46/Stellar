@@ -6,6 +6,7 @@
 #include "Player/AstronautPawn.h"
 #include "Terrain/PlanetTerrainActor.h"
 
+#include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/PlatformMemory.h"
@@ -478,6 +479,18 @@ void AStellarAutomation::BuildTrial()
 				UE_LOG(LogStellar, Log,
 					   TEXT("TRIAL memory lap %d stop %d: %.0f MB, %d active nodes, %d resident components (%d pooled), %d cached surface nodes"),
 					   Lap, Index, MB, T->NumNodes(), T->NumResidentComponents(), T->NumPooledComponents(), T->GetTerrain().CachedNodes());
+				// -trialmemdiag: what the process memory is made of at each sample, so a step between
+				// laps can be traced to a pool (ray tracing geometry, RHI buffers, textures).
+				if (FParse::Param(FCommandLine::Get(), TEXT("trialmemdiag")))
+				{
+					const FPlatformMemoryStats M = FPlatformMemory::GetStats();
+					UE_LOG(LogStellar, Log, TEXT("TRIALDIAG lap %d stop %d: used physical %.1f MB, peak %.1f MB, used virtual %.1f MB"), Lap, Index,
+						   M.UsedPhysical / 1048576.0, M.PeakUsedPhysical / 1048576.0, M.UsedVirtual / 1048576.0);
+					UE_LOG(LogStellar, Log, TEXT("TRIALDIAG begin lap %d stop %d"), Lap, Index);
+					GEngine->Exec(GetWorld(), TEXT("D3D12.DumpRayTracingGeometries 3"));
+					GEngine->Exec(GetWorld(), TEXT("rhi.DumpMemory"));
+					UE_LOG(LogStellar, Log, TEXT("TRIALDIAG end lap %d stop %d"), Lap, Index);
+				}
 			}));
 		}
 

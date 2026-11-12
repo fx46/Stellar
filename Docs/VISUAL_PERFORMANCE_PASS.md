@@ -107,15 +107,38 @@ The final water preview rendered without material compiler failures. It fills op
 
 ![Native water preview](visual_pass/water.png)
 
-### Hardware ray-traced Lumen as the default: rechecked, not adopted, 2026-11-12
+### Hardware ray-traced Lumen as the default, 2026-11-12
 
-**Outcome: not adopted (yet).** An eight-lap trial with the settings below failed the memory levelling
-gate: process memory was flat over laps 5-7 (about 4.13-4.15 GB) and then rose 50-76 MB in lap 8
-(gate: 50 MB). The same build with `-noraytracing` levelled off at +14 MB (about 4.03 GB) and passed
-every check (whole trial p50 / p95 / p99 4.41 / 5.75 / 7.34 ms against 4.50 / 6.25 / 7.80 with
-HWRT). Likely ray tracing geometry churn from remeshed terrain sections; to be investigated (r.RayTracing
-memory stats over a long trial) before shipping it. The settings stay out of `DefaultEngine.ini`;
-what follows was measured with them in.
+**Outcome: the default.** A first eight-lap trial with the settings below failed the memory
+levelling gate (+76 MB in the last lap against 50; the same build with `-noraytracing` levelled off at
++14 MB), so the default was briefly reverted. The follow-up below found no ray tracing growth: that run
+had one +52-68 MB step in process memory at lap 7's far-side stop and was flat before and after it,
+and the gate compares lap 8 with lap 7 stop by stop, so the single step failed four stops.
+
+Measured with `-trialmemdiag` (new: at each lap's memory sample the trial runs
+`D3D12.DumpRayTracingGeometries 3` and `rhi.DumpMemory`), 12 laps with HWRT:
+
+| Stop | RT geometries | RT geometry total | RT acceleration structure memory | vertex / index buffers |
+|---|---:|---:|---:|---:|
+| start site | 1,061 | 121.4 MB | 169 MB | 73 / 28 MB |
+| 25 km | 1,209-1,214 | 140.3-140.7 MB | 188-189 MB | 80 / 32 MB |
+| 120 km | 1,221 | 136.4 MB | 184 MB | 78 / 31 MB |
+| 400 km | 1,519 | 169.0 MB | 217 MB | 91 / 38 MB |
+| far side | 1,509 | 176.3 MB | 224 MB | 94 / 40 MB |
+
+Every value is the same at its stop in every lap from 2 to 12: the procedural mesh sections' BLASes are
+freed with their scene proxies (pooled components hold none after `ClearAllMeshSections`), and nothing
+accumulates. Process memory rose to about 4,188 MB by lap 6 and then wandered 4,158-4,196 MB with no
+trend (+8 MB from lap 6 to lap 12); the gate passed at +16 MB. A second eight-lap HWRT run passed at
++8 MB. HWRT process memory sits about 150 MB above software Lumen (CPU-side ray tracing state) and
+jitters a little more between laps, so the 50 MB gate can catch an occasional allocator step.
+
+Both follow-up runs overlapped other sessions (builds and short game runs in the same checkout), so
+their frame times (worst stop p95 20.5 and 14.1 ms) are not valid; the clean eight-lap HWRT run above
+had a worst stop p95 of 5.8 ms and whole-trial p50 / p95 / p99 4.50 / 6.25 / 7.80 ms. Memory is the
+trial process's own and the ray tracing accounting is exact, so those numbers stand. With the settings
+back in `DefaultEngine.ini`, the log shows "Ray tracing is enabled" and the cavern view keeps the
+leak fix.
 
 The four settings from the trial above were put in `Config/DefaultEngine.ini` for this check. GPUs or RHIs without
 ray tracing fall back to software Lumen on their own: the D3D12 adapter reports no ray tracing

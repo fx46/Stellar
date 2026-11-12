@@ -33,8 +33,9 @@ no sound.
 
 - [ ] **Worn, heavy machines.** No panel lines, grime, rust streaks or decals. Build a small modular
   kit with a shared wear mask and detail normal.
-- [ ] **Smoke and dust.** Today: six drifting cards per machine. Niagara for stack smoke, track dust
-  and dig debris.
+- [x] **Smoke and dust.** Done 2026-11-12: shader-driven instanced puffs (`M_SmokeHQ`, `Game/Plumes`)
+  on the stand-ins' stacks and crawler tracks, about +0.1 ms GPU. Niagara was not used: UE 5.8's Python
+  API cannot configure emitter modules, so authoring it needs the editor UI.
 - [x] **Haze.** Done 2026-11-11: dust height fog with volumetric fog in `AStellarWorld`, faded out
   away from the site, high up and underground (`UpdateHaze`), about +0.05 to +0.17 ms GPU. See
   `visual_pass/fog_*.png`. Still open: height fog is planar in world Z, so the haze only exists within
@@ -66,8 +67,11 @@ no sound.
 - [x] **Grading.** Done 2026-11-11: warm highlights and shadows, slight desaturation and contrast,
   vignette and film grain.
 - [x] **Time of day.** Done 2026-11-11: `stellar.DayMinutes` (off by default).
-- [ ] **Golden hour foreground is very dark** (`15_golden_hour_machines`): with the haze, a low sun
-  leaves the near ground almost black. Consider more sky/fog ambient or exposure at low sun.
+- [x] **Golden hour foreground.** Done 2026-11-12: at low sun the sky light and exposure lift above
+  ground (not in caves), and the sky light fills the dust haze.
+- [ ] **Whole-trial frame times rose this round**: 8-lap p50 / p95 5.01 / 7.37 ms (2026-11-12, after
+  roads, plumes, the golden-hour lift and HWRT) against 4.41-4.50 / 5.75-6.25 ms the round before;
+  per-stop p95 still at most 6.4 ms. Profile travel frames (Insights) to find which change costs it.
 - [ ] **Section view for underground sites.** `MOODBOARD.md` says it is needed; nothing schedules it.
 
 ## Engine use
@@ -75,10 +79,10 @@ no sound.
 - [ ] **Terrain on `UProceduralMeshComponent`.** Uploads copy on the game thread, pass no tangents,
   and get no distance fields or Nanite. Evaluate a custom component with its own vertex factory and
   render-thread upload.
-- [ ] **Hardware ray-traced Lumen as default.** Rechecked 2026-11-12: +0.1-0.35 ms GPU, fixes the
-  cavern light leak, software fallback works (`-noraytracing`). Not adopted: over eight laps memory
-  still climbs in the last lap (+76 MB against a 50 MB gate; software Lumen +14 MB). Find the growth
-  (ray tracing geometry for remeshed terrain?) first.
+- [x] **Hardware ray-traced Lumen as default.** Done 2026-11-12: +0.1-0.35 ms GPU, fixes the cavern
+  light leak, software fallback works (`-noraytracing`). The memory gate failure was one allocator step,
+  not ray tracing growth: acceleration structures are identical lap after lap over 12 laps
+  (`-trialmemdiag`).
 - [ ] **Enhanced Input.** The pawn polls raw keys in about 42 places; nothing is rebindable.
 - [ ] **Data assets for structures and recipes.** Types, sizes, ports and recipes are hard-coded enums
   and switches across several files.
