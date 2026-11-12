@@ -18,6 +18,16 @@ namespace
 	{
 		return FMath::Abs(Metres) >= 1000 ? FString::Printf(TEXT("%.1f km"), Metres / 1000) : FString::Printf(TEXT("%.1f m"), Metres);
 	}
+
+	/** Where the pockets panel (and, in the planning view, the site stock below it) ends: drawn at
+	 * the top right from y = 16, one 16 px line per entry plus a header. */
+	float PocketsPanelBottom(const AAstronautPawn* P, const AStellarWorld* W, EViewMode Mode)
+	{
+		float Bottom = 16.f + 16.f * (1 + P->GetInventory().Contents().Num());
+		if (Mode == EViewMode::Planning && W != nullptr)
+			Bottom += 8.f + 16.f * (1 + W->GetStructures()->GetFactory().Aggregate().Contents().Num());
+		return Bottom;
+	}
 }
 
 void AStellarHUD::Line(const FString& Text, float X, float& Y, const FLinearColor& Color, float Scale)
@@ -106,6 +116,26 @@ void AStellarHUD::DrawHUD()
 					My = Yp + 12;
 				}
 			}
+		// Keep the block on screen and clear of the pockets panel (top right), which it overlapped
+		// when the cursor was near that corner.
+		float BlockW = 0;
+		for (const FString& Text : P->GetInspect())
+		{
+			float Tw = 0, Th = 0;
+			Canvas->StrLen(GEngine->GetSmallFont(), Text, Tw, Th);
+			BlockW = FMath::Max(BlockW, Tw);
+		}
+		const float BlockH = 16.f * P->GetInspect().Num();
+		Mx = FMath::Clamp(Mx, 16.f, FMath::Max(16.f, Wd - BlockW - 16.f));
+		My = FMath::Clamp(My, 16.f, FMath::Max(16.f, H - BlockH - 16.f));
+		const float PanelX = Wd - 200.f - 8.f, PanelBottom = PocketsPanelBottom(P, W, Mode);
+		if (Mx + BlockW > PanelX && My < PanelBottom)
+		{
+			if (PanelX - BlockW - 8.f >= 16.f)
+				Mx = PanelX - BlockW - 8.f;
+			else
+				My = PanelBottom + 8.f;
+		}
 		for (int32 I = 0; I < P->GetInspect().Num(); I++)
 			Line(P->GetInspect()[I], Mx, My, I == 0 ? FLinearColor(1.f, 1.f, 1.f) : FLinearColor(0.8f, 0.85f, 0.9f));
 	}
