@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "InstanceDataTypes.h"
 #include "Structures.generated.h"
 
 class AStellarWorld;
@@ -9,6 +10,7 @@ class APlanetTerrainActor;
 class UMaterialInterface;
 class UStaticMesh;
 class UStaticMeshComponent;
+class UInstancedStaticMeshComponent;
 class FFactory;
 
 /** What can be built (milestone 0b: test structures for the placement flow and the art kit). */
@@ -145,15 +147,51 @@ public:
 	/** Outline a structure (selection); 0 clears. */
 	void Highlight(uint32 Id);
 
+	// ---- diagnostics (tests) ----
+	/** Instance batches drawing the placed structures (one per region, material and shadow flag). */
+	int32 NumVisualBatches() const { return Batches.Num(); }
+	/** Box instances drawing the placed structures (status lamps excluded). */
+	int32 NumVisualInstances() const;
+	/** Box instances drawing one structure. */
+	int32 NumVisualInstances(uint32 Id) const;
+	/** A machine's status light (a component of its own, so its material can change), or null. */
+	UStaticMeshComponent* GetStatusLamp(uint32 Id) const;
+
 protected:
 	virtual void Tick(float DeltaSeconds) override;
 
 private:
+	/** One box of a structure's kit, in its local frame (X forward, Y right, Z up, metres, origin
+	 * at the ground). */
+	struct FBoxSpec
+	{
+		UMaterialInterface* Material = nullptr;
+		FVector Center = FVector::ZeroVector;
+		FVector Size = FVector::OneVector;
+		/** The machine status light: drawn as its own component so its colour can change. */
+		bool bStatusLamp = false;
+	};
+	/** The boxes a structure type is built from (the brutalist kit). */
+	void Describe(EStructureType Type, TArray<FBoxSpec>& Out) const;
+
+	/** One placed box instance, so a structure's instances can be retired exactly. */
+	struct FBoxInstance
+	{
+		UInstancedStaticMeshComponent* Batch = nullptr;
+		FPrimitiveInstanceId Id;
+	};
+	/** Draw a placed structure into the shared instance batches (and its status light, if any). */
+	void AddVisuals(const FStructure& S);
+	void RemoveVisuals(uint32 Id);
+	UInstancedStaticMeshComponent* Batch(const FIntVector& Region, UMaterialInterface* Material, bool bShadow);
+	/** The world transform of a structure's local frame. */
+	FTransform Frame(const FVector3d& Position, const FVector3d& Up, const FVector3d& Forward) const;
+
 	void UpdateStatusLamps();
+	/** A structure as components (placement previews and the selection outline, which are few and
+	 * need their own visibility, scale and translucent material). Override replaces every material. */
 	USceneComponent* Build(EStructureType Type, UMaterialInterface* Override);
 	UStaticMeshComponent* Box(USceneComponent* Parent, UMaterialInterface* M, const FVector& Center, const FVector& Size);
-	/** The status light of the machine Build last made, if it has one. */
-	UStaticMeshComponent* BuiltLamp = nullptr;
 	void PlaceComponent(USceneComponent* C, const FVector3d& Position, const FVector3d& Up, const FVector3d& Forward);
 
 	UPROPERTY(VisibleAnywhere)
@@ -182,8 +220,25 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInterface> Selected;
 
+	static constexpr double RegionSize = 1000.0;
+	/** Instance batches, keyed by region (1 km cells of world space: instance transforms stay
+	 * small and precise), material and whether they cast shadows. */
+	struct FBatchKey
+	{
+		FIntVector Region;
+		UMaterialInterface* Material = nullptr;
+		bool bShadow = true;
+		bool operator==(const FBatchKey& O) const { return Region == O.Region && Material == O.Material && bShadow == O.bShadow; }
+		friend uint32 GetTypeHash(const FBatchKey& K)
+		{
+			return HashCombine(HashCombine(GetTypeHash(K.Region), ::GetTypeHash(K.Material)), ::GetTypeHash(K.bShadow));
+		}
+	};
 	UPROPERTY(Transient)
-	TMap<uint32, TObjectPtr<USceneComponent>> Visuals;
+	TArray<TObjectPtr<UInstancedStaticMeshComponent>> AllBatches;
+	TMap<FBatchKey, UInstancedStaticMeshComponent*> Batches;
+	/** Each placed structure's box instances. */
+	TMap<uint32, TArray<FBoxInstance>> Visuals;
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<USceneComponent>> Previews;
 	UPROPERTY(Transient)

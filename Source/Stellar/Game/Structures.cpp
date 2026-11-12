@@ -5,6 +5,7 @@
 #include "Terrain/PlanetTerrainActor.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Serialization/Archive.h"
 #include "Misc/ScopeExit.h"
@@ -488,61 +489,177 @@ UStaticMeshComponent* AStructuresActor::Box(USceneComponent* Parent, UMaterialIn
 	return C;
 }
 
-USceneComponent* AStructuresActor::Build(EStructureType Type, UMaterialInterface* Override)
+void AStructuresActor::Describe(EStructureType Type, TArray<FBoxSpec>& Out) const
 {
-	BuiltLamp = nullptr;
-	USceneComponent* Node = NewObject<USceneComponent>(this);
-	Node->SetMobility(EComponentMobility::Movable);
-	Node->SetupAttachment(Root);
-	Node->RegisterComponent();
-	auto M = [Override](UMaterialInterface* Default) { return Override != nullptr ? Override : Default; };
-	// Local frame: X forward, Y right, Z up (metres), origin at the ground.
+	Out.Reset();
+	auto Add = [&Out](UMaterialInterface* M, const FVector& Center, const FVector& Size, bool bLamp = false) { Out.Add({M, Center, Size, bLamp}); };
+	// Local frame: X forward, Y right, Z up (metres), origin at the ground. The cube is 1 m.
 	switch (Type)
 	{
 	case EStructureType::FoundationPad:
-		Box(Node, M(Concrete), FVector(0, 0, -0.4), FVector(8, 8, 2.0)); // sunk into the ground
+		Add(Concrete, FVector(0, 0, -0.4), FVector(8, 8, 2.0)); // sunk into the ground
 		for (int32 I = 0; I < 4; I++)
 		{
 			const bool bAlongX = I < 2;
 			const double S = (I % 2 == 0 ? 1 : -1) * 3.85;
-			Box(Node, M(Accent), bAlongX ? FVector(0, S, 0.61) : FVector(S, 0, 0.61), bAlongX ? FVector(7.6, 0.18, 0.02) : FVector(0.18, 7.6, 0.02));
+			Add(Accent, bAlongX ? FVector(0, S, 0.61) : FVector(S, 0, 0.61), bAlongX ? FVector(7.6, 0.18, 0.02) : FVector(0.18, 7.6, 0.02));
 		}
 		break;
 	case EStructureType::Depot:
-		Box(Node, M(ConcreteDark), FVector(0, 0, -0.2), FVector(6.4, 6.4, 1.0));
-		Box(Node, M(Concrete), FVector(0, 0, 2.3), FVector(6, 6, 4.2));
-		Box(Node, M(Steel), FVector(3.02, 0, 1.6), FVector(0.06, 3.2, 3.0)); // the loading door
-		Box(Node, M(Accent), FVector(0, 0, 3.6), FVector(6.04, 6.04, 0.35));
-		Box(Node, M(Lamp), FVector(3.05, 0, 3.25), FVector(0.05, 1.4, 0.12));
+		Add(ConcreteDark, FVector(0, 0, -0.2), FVector(6.4, 6.4, 1.0));
+		Add(Concrete, FVector(0, 0, 2.3), FVector(6, 6, 4.2));
+		Add(Steel, FVector(3.02, 0, 1.6), FVector(0.06, 3.2, 3.0)); // the loading door
+		Add(Accent, FVector(0, 0, 3.6), FVector(6.04, 6.04, 0.35));
+		Add(Lamp, FVector(3.05, 0, 3.25), FVector(0.05, 1.4, 0.12));
 		break;
 	case EStructureType::Beacon:
-		Box(Node, M(ConcreteDark), FVector(0, 0, 0.1), FVector(1.0, 1.0, 0.6));
-		Box(Node, M(Steel), FVector(0, 0, 3.2), FVector(0.18, 0.18, 6.0));
-		Box(Node, M(Accent), FVector(0, 0, 5.0), FVector(0.2, 0.9, 0.6));
-		Box(Node, M(Lamp), FVector(0, 0, 6.35), FVector(0.3, 0.3, 0.3));
+		Add(ConcreteDark, FVector(0, 0, 0.1), FVector(1.0, 1.0, 0.6));
+		Add(Steel, FVector(0, 0, 3.2), FVector(0.18, 0.18, 6.0));
+		Add(Accent, FVector(0, 0, 5.0), FVector(0.2, 0.9, 0.6));
+		Add(Lamp, FVector(0, 0, 6.35), FVector(0.3, 0.3, 0.3));
 		break;
 	case EStructureType::Refinery:
-		Box(Node, M(ConcreteDark), FVector(0, 0, -0.2), FVector(8, 5, 1.0));
-		Box(Node, M(Concrete), FVector(-0.5, 0, 2.2), FVector(6, 4.4, 3.8));
-		Box(Node, M(Accent), FVector(-0.5, 0, 3.6), FVector(6.04, 4.44, 0.3));
-		Box(Node, M(Steel), FVector(-1.5, 0.9, 4.6), FVector(1.2, 1.2, 5.0));
-		Box(Node, M(Accent), FVector(-1.5, 0.9, 7.0), FVector(1.3, 1.3, 0.2));
-		Box(Node, M(Accent), FVector(-3.7, 0, 1.3), FVector(0.6, 2.4, 1.8)); // input hopper
-		Box(Node, M(Steel), FVector(3.2, 0, 1.0), FVector(1.6, 2.0, 1.2));	  // output chute
-		Box(Node, M(Lamp), FVector(2.52, 0, 2.3), FVector(0.04, 1.6, 0.5));  // furnace window
+		Add(ConcreteDark, FVector(0, 0, -0.2), FVector(8, 5, 1.0));
+		Add(Concrete, FVector(-0.5, 0, 2.2), FVector(6, 4.4, 3.8));
+		Add(Accent, FVector(-0.5, 0, 3.6), FVector(6.04, 4.44, 0.3));
+		Add(Steel, FVector(-1.5, 0.9, 4.6), FVector(1.2, 1.2, 5.0));
+		Add(Accent, FVector(-1.5, 0.9, 7.0), FVector(1.3, 1.3, 0.2));
+		Add(Accent, FVector(-3.7, 0, 1.3), FVector(0.6, 2.4, 1.8)); // input hopper
+		Add(Steel, FVector(3.2, 0, 1.0), FVector(1.6, 2.0, 1.2));	// output chute
+		Add(Lamp, FVector(2.52, 0, 2.3), FVector(0.04, 1.6, 0.5));	// furnace window
 		for (const double Y : {-2.22, 2.22})
 		{
-			Box(Node, M(Lamp), FVector(0.4, Y, 1.5), FVector(3.0, 0.04, 0.22));		   // furnace slit, both long sides
-			Box(Node, M(Steel), FVector(-2.6, Y * 1.03, 2.6), FVector(0.35, 0.3, 3.4)); // riser pipe
+			Add(Lamp, FVector(0.4, Y, 1.5), FVector(3.0, 0.04, 0.22));		   // furnace slit, both long sides
+			Add(Steel, FVector(-2.6, Y * 1.03, 2.6), FVector(0.35, 0.3, 3.4)); // riser pipe
 		}
-		Box(Node, M(Steel), FVector(1.6, 0, 4.2), FVector(0.9, 0.9, 0.2));
+		Add(Steel, FVector(1.6, 0, 4.2), FVector(0.9, 0.9, 0.2));
 		// The status light on the roof, visible from every side and from the planning view.
-		BuiltLamp = Box(Node, M(LampDisconnected), FVector(1.6, 0, 4.5), FVector(0.6, 0.6, 0.4));
+		Add(LampDisconnected, FVector(1.6, 0, 4.5), FVector(0.6, 0.6, 0.4), true);
 		break;
 	default:
 		break;
 	}
+}
+
+USceneComponent* AStructuresActor::Build(EStructureType Type, UMaterialInterface* Override)
+{
+	USceneComponent* Node = NewObject<USceneComponent>(this);
+	Node->SetMobility(EComponentMobility::Movable);
+	Node->SetupAttachment(Root);
+	Node->RegisterComponent();
+	TArray<FBoxSpec> Boxes;
+	Describe(Type, Boxes);
+	for (const FBoxSpec& B : Boxes)
+		Box(Node, Override != nullptr ? Override : B.Material, B.Center, B.Size);
 	return Node;
+}
+
+FTransform AStructuresActor::Frame(const FVector3d& Position, const FVector3d& Up, const FVector3d& Forward) const
+{
+	const FQuat Rotation = FRotationMatrix::MakeFromXZ(Terrain->PlanetDirToWorld(Forward), Terrain->PlanetDirToWorld(Up)).ToQuat();
+	return FTransform(Rotation, Terrain->PlanetToWorld(Position));
+}
+
+UInstancedStaticMeshComponent* AStructuresActor::Batch(const FIntVector& Region, UMaterialInterface* Material, bool bShadow)
+{
+	const FBatchKey Key{Region, Material, bShadow};
+	if (UInstancedStaticMeshComponent** Found = Batches.Find(Key))
+		return *Found;
+	UInstancedStaticMeshComponent* C = NewObject<UInstancedStaticMeshComponent>(this);
+	C->SetupAttachment(Root);
+	C->SetMobility(EComponentMobility::Movable);
+	C->SetStaticMesh(Cube);
+	C->SetMaterial(0, Material);
+	C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	C->SetCanEverAffectNavigation(false);
+	C->SetCastShadow(bShadow);
+	C->SetRemoveSwap();
+	C->SetUsingAbsoluteLocation(true);
+	C->SetUsingAbsoluteRotation(true);
+	C->SetUsingAbsoluteScale(true);
+	C->SetWorldLocationAndRotation(FVector(Region) * RegionSize * UU, FQuat::Identity);
+	C->RegisterComponent();
+	AllBatches.Add(C);
+	Batches.Add(Key, C);
+	return C;
+}
+
+void AStructuresActor::AddVisuals(const FStructure& S)
+{
+	const FTransform Structure = Frame(S.Position, S.Up, S.Forward);
+	const FVector World = Structure.GetLocation();
+	const double Cell = RegionSize * UU;
+	const FIntVector Region(int32(FMath::FloorToDouble(World.X / Cell)), int32(FMath::FloorToDouble(World.Y / Cell)), int32(FMath::FloorToDouble(World.Z / Cell)));
+	const FVector RegionOrigin = FVector(Region) * Cell;
+	TArray<FBoxSpec> Boxes;
+	Describe(S.Type, Boxes);
+	TArray<FBoxInstance>& Mine = Visuals.FindOrAdd(S.Id);
+	for (const FBoxSpec& B : Boxes)
+	{
+		const FTransform Local(FQuat::Identity, B.Center * UU, B.Size);
+		FTransform Placed = Local * Structure;
+		if (B.bStatusLamp)
+		{
+			// Its own component: the light changes material with the machine's status.
+			UStaticMeshComponent* Light = NewObject<UStaticMeshComponent>(this);
+			Light->SetMobility(EComponentMobility::Movable);
+			Light->SetStaticMesh(Cube);
+			Light->SetMaterial(0, B.Material);
+			Light->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			Light->SetCastShadow(false);
+			Light->SetupAttachment(Root);
+			Light->SetUsingAbsoluteLocation(true);
+			Light->SetUsingAbsoluteRotation(true);
+			Light->SetUsingAbsoluteScale(true);
+			Light->SetWorldTransform(Placed);
+			Light->RegisterComponent();
+			StatusLamps.Add(S.Id, Light);
+			continue;
+		}
+		// Thin trim (edge bands, light strips, the door skin) lies on a larger box: its shadow adds
+		// nothing, so it skips shadow casting as the stand-ins' detail parts do.
+		const bool bShadow = B.Size.GetMin() >= 0.1;
+		UInstancedStaticMeshComponent* C = Batch(Region, B.Material, bShadow);
+		Placed.AddToTranslation(-RegionOrigin);
+		Mine.Add({C, C->AddInstanceById(Placed, false)});
+	}
+}
+
+void AStructuresActor::RemoveVisuals(uint32 Id)
+{
+	if (TArray<FBoxInstance>* Mine = Visuals.Find(Id))
+	{
+		for (const FBoxInstance& I : *Mine)
+			I.Batch->RemoveInstanceById(I.Id);
+		Visuals.Remove(Id);
+	}
+	if (TObjectPtr<UStaticMeshComponent>* Light = StatusLamps.Find(Id))
+	{
+		if (*Light != nullptr)
+			(*Light)->DestroyComponent();
+		StatusLamps.Remove(Id);
+	}
+	ShownStatus.Remove(Id);
+}
+
+int32 AStructuresActor::NumVisualInstances() const
+{
+	int32 N = 0;
+	for (const TPair<uint32, TArray<FBoxInstance>>& Pair : Visuals)
+		N += Pair.Value.Num();
+	return N;
+}
+
+int32 AStructuresActor::NumVisualInstances(uint32 Id) const
+{
+	const TArray<FBoxInstance>* Mine = Visuals.Find(Id);
+	return Mine != nullptr ? Mine->Num() : 0;
+}
+
+UStaticMeshComponent* AStructuresActor::GetStatusLamp(uint32 Id) const
+{
+	const TObjectPtr<UStaticMeshComponent>* Light = StatusLamps.Find(Id);
+	return Light != nullptr ? Light->Get() : nullptr;
 }
 
 void AStructuresActor::PlaceComponent(USceneComponent* C, const FVector3d& Position, const FVector3d& Up, const FVector3d& Forward)
@@ -628,11 +745,7 @@ uint32 AStructuresActor::Place(const FPlacementCheck& Where, EStructureType Type
 		return 0;
 	const FVector3d Position = Where.Position + Where.Up * FStructureSet::Lift(Type);
 	const uint32 Id = Set.Add(Type, Position, Where.Up, Where.Forward);
-	USceneComponent* C = Build(Type, nullptr);
-	if (BuiltLamp != nullptr)
-		StatusLamps.Add(Id, BuiltLamp);
-	PlaceComponent(C, Position, Where.Up, Where.Forward);
-	Visuals.Add(Id, C);
+	AddVisuals(*Set.Find(Id));
 	Factory->Sync(Set);
 	return Id;
 }
@@ -644,17 +757,7 @@ bool AStructuresActor::Remove(uint32 Id)
 	if (!Set.Remove(Id))
 		return false;
 	Factory->Sync(Set);
-	StatusLamps.Remove(Id);
-	ShownStatus.Remove(Id);
-	if (TObjectPtr<USceneComponent>* C = Visuals.Find(Id))
-	{
-		TArray<USceneComponent*> Parts;
-		(*C)->GetChildrenComponents(true, Parts);
-		for (USceneComponent* Child : Parts)
-			Child->DestroyComponent();
-		(*C)->DestroyComponent();
-		Visuals.Remove(Id);
-	}
+	RemoveVisuals(Id);
 	if (HighlightId == Id)
 		Highlight(0);
 	return true;
@@ -662,25 +765,15 @@ bool AStructuresActor::Remove(uint32 Id)
 
 void AStructuresActor::Rebuild()
 {
-	for (TPair<uint32, TObjectPtr<USceneComponent>>& Pair : Visuals)
-	{
-		TArray<USceneComponent*> Parts;
-		Pair.Value->GetChildrenComponents(true, Parts);
-		for (USceneComponent* Child : Parts)
-			Child->DestroyComponent();
-		Pair.Value->DestroyComponent();
-	}
-	Visuals.Reset();
-	StatusLamps.Reset();
-	ShownStatus.Reset();
+	TArray<uint32> Ids;
+	Visuals.GetKeys(Ids);
+	for (const TPair<uint32, TObjectPtr<UStaticMeshComponent>>& Pair : StatusLamps)
+		Ids.AddUnique(Pair.Key);
+	for (const uint32 Id : Ids)
+		RemoveVisuals(Id);
+	// Batches emptied by the removal are kept: the structures coming back usually refill them.
 	for (const FStructure& S : Set.All())
-	{
-		USceneComponent* C = Build(S.Type, nullptr);
-		if (BuiltLamp != nullptr)
-			StatusLamps.Add(S.Id, BuiltLamp);
-		PlaceComponent(C, S.Position, S.Up, S.Forward);
-		Visuals.Add(S.Id, C);
-	}
+		AddVisuals(S);
 	Factory->Sync(Set);
 	Highlight(0);
 }
