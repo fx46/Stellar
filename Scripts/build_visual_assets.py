@@ -278,32 +278,133 @@ return Tint.rgb*modulation*lerp(1,band,rock*fade*.55);
     MEL.layout_material_expressions(m);MEL.recompile_material(m);ASSETS.save_loaded_asset(m)
 
 
-def industrial(stone,normal):
+def noise2(x,y,px,py,seed):
+    """Value noise tiling with separate periods along x and y (for stretched streaks)."""
+    ix,iy=math.floor(x),math.floor(y)
+    fx,fy=smooth(x-ix),smooth(y-iy)
+    a,b=hashed(ix%px,iy%py,seed),hashed((ix+1)%px,iy%py,seed)
+    c,d=hashed(ix%px,(iy+1)%py,seed),hashed((ix+1)%px,(iy+1)%py,seed)
+    return (a+(b-a)*fx)*(1-fy)+(c+(d-c)*fx)*fy
+
+
+def bake_grime():
+    """T_Grime (masks): R vertical streaks (long along V, which runs down a wall), G broad blotches,
+    B fine speckle. Tileable and deterministic, generated here (no external textures)."""
+    px=bytearray()
+    for y in range(N):
+        for x in range(N):
+            u,v=x/N,y/N
+            streak=.6*noise2(u*24,v*2,24,2,71)+.3*noise2(u*48,v*4,48,4,72)+.1*noise2(u*96,v*8,96,8,73)
+            blotch=.55*noise(u*4,v*4,4,81)+.3*noise(u*8,v*8,8,82)+.15*noise(u*16,v*16,16,83)
+            speck=.5*noise(u*64,v*64,64,91)+.5*noise(u*128,v*128,128,92)
+            r,g,b=[max(0,min(255,round(c*255))) for c in (streak,blotch,speck)]
+            px.extend((b,g,r,255)) # BGRA
+    return import_asset(tga("T_Grime",px),"/Game/Visual/Textures","T_Grime",masks=True)
+
+
+def industrial(stone,normal,grime):
+    """The shared machine, structure and megastructure material: painted metal and concrete, worn after
+    the moodboard (gritty, brutalist, weathered). Distances are metres on each box's faces: the kit is
+    one 1 m bevelled box scaled per instance, so local position times the instance scale gives real
+    lengths (formwork lifts every 1.5 m, a grime band of a metre or two at the base, rain streaks that
+    lengthen with the wall), and textures no longer stretch with the box."""
     m=material("M_IndustrialHQ");m.set_editor_property("used_with_instanced_static_meshes",True);m.set_editor_property("tangent_space_normal",False)
     local=expr(m,unreal.MaterialExpressionLocalPosition)
     world_n=expr(m,unreal.MaterialExpressionVertexNormalWS)
     n=expr(m,unreal.MaterialExpressionTransform);n.set_editor_property("transform_source_type",unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_WORLD);n.set_editor_property("transform_type",unreal.MaterialVectorCoordTransform.TRANSFORM_LOCAL);link(world_n,n)
-    node=custom(m,{"P":local,"N":n,"Color":vector(m,"Color",(.5,.5,.5,1)),"BaseRoughness":scalar(m,"Roughness",.7),"Metal":scalar(m,"Metallic",0),"Distance":expr(m,unreal.MaterialExpressionPixelDepth),"Wear":texture(m,"Wear",stone),"NormalTex":texture(m,"NormalTex",normal)},r"""
-float3 n=normalize(N), w=pow(abs(n),4); w/=max(dot(w,1),.0001);
-float3 gx=ddx(P),gy=ddy(P);
-float fade=1-smoothstep(6000,25000,Distance);
-float edge=saturate((1-max(max(abs(n.x),abs(n.y)),abs(n.z)))*5);
+    # The instance's scale along each axis: the world length of each instance-space unit axis (Local
+    # space is the component's here, which leaves out the per-instance scale).
+    axes=[]
+    for v in ((1,0,0),(0,1,0),(0,0,1)):
+        c=expr(m,unreal.MaterialExpressionConstant3Vector);c.set_editor_property("constant",unreal.LinearColor(v[0],v[1],v[2],0))
+        t=expr(m,unreal.MaterialExpressionTransform);t.set_editor_property("transform_source_type",unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_INSTANCE);t.set_editor_property("transform_type",unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD);link(c,t)
+        axes.append(t)
+    color=vector(m,"Color",(.5,.5,.5,1));emissive=scalar(m,"Emissive",0)
+    node=custom(m,{"P":local,"N":n,"NW":world_n,"AX":axes[0],"AY":axes[1],"AZ":axes[2],"Color":color,"BaseRoughness":scalar(m,"Roughness",.7),"Metal":scalar(m,"Metallic",0),"Emissive":emissive,"Wear":texture(m,"Wear",stone),"NormalTex":texture(m,"NormalTex",normal),"Grime":texture(m,"Grime",grime)},r"""
+float3 n=normalize(N);
+float3 S=float3(length(AX),length(AY),length(AZ));
+// Metres from the box's lowest corner along its local axes, and the box's size in metres.
+float3 Pm=(P+50)*S*.01, Bm=S;
+float3 an=abs(n);
+// Dominant-axis projection: kit faces are axis aligned (only the 2 cm bevels blend).
+float2 uv=an.x>an.y&&an.x>an.z?Pm.yz:(an.y>an.z?Pm.xz:Pm.xy);
+float2 gx=ddx(uv),gy=ddy(uv);
+float px=max(length(gx),length(gy));        // metres per pixel
+float detail=1-smoothstep(.015,.08,px);    // fine detail fades out before it can shimmer
+float k=1-saturate(Emissive*.25);          // lamps and status lights stay clean
 float paint=1-smoothstep(.82,.94,BaseRoughness);
-[branch] if(fade<.0001) { Roughness=BaseRoughness-edge*.08; Metallic=saturate(Metal+edge*paint*.18); DetailNormal=n; return Color.rgb*lerp(1,1.08,edge); }
-float2 a=P.yz*.025,b=P.xz*.025,c=P.xy*.025;
-float3 wear=Texture2DSampleGrad(Wear,WearSampler,a,gx.yz*.025,gy.yz*.025).rgb*w.x+Texture2DSampleGrad(Wear,WearSampler,b,gx.xz*.025,gy.xz*.025).rgb*w.y+Texture2DSampleGrad(Wear,WearSampler,c,gx.xy*.025,gy.xy*.025).rgb*w.z;
-Roughness=clamp(BaseRoughness+(wear.g-.75)*.16-edge*.08,.1,.98);
-Metallic=saturate(Metal+edge*paint*.18);
-float3 worn=lerp(Color.rgb*(.9+.18*wear.r),lerp(Color.rgb*1.14,float3(.16,.17,.18),paint),edge*.38);
-float2 detail=Texture2DSampleGrad(NormalTex,NormalTexSampler,P.xy*.04,gx.xy*.04,gy.xy*.04).rg*2-1;
-DetailNormal=normalize(n+float3(detail,0)*(.035*fade));
-return worn;
+float concrete=smoothstep(.86,.93,BaseRoughness)*(1-Metal);
+float edge=saturate((1-max(max(an.x,an.y),an.z))*5);
+float3 nw=normalize(NW);
+float up=saturate(nw.z);                   // near the site its up is world +Z
+float vert=1-smoothstep(.35,.7,abs(nw.z));
+float h=Pm.z, top=Bm.z-Pm.z;
+float across=Pm.x*an.y+Pm.y*an.x;          // horizontal distance along a vertical face
+float3 wear=Texture2DSampleGrad(Wear,WearSampler,uv*.5,gx*.5,gy*.5).rgb;
+float blotch=Texture2DSampleGrad(Grime,GrimeSampler,uv*.11+.37,gx*.11,gy*.11).g;
+float speck=Texture2DSampleGrad(Grime,GrimeSampler,uv*.9,gx*.9,gy*.9).b;
+float2 su=float2(across*.25,-h*.035), su2=float2(across*.03,-h*.004);
+float fine=Texture2DSampleGrad(Grime,GrimeSampler,su,ddx(su),ddy(su)).r;
+float coarse=Texture2DSampleGrad(Grime,GrimeSampler,su2+.5,ddx(su2),ddy(su2)).r;
+float streak=lerp(fine,coarse,saturate(smoothstep(.03,.4,px)*.7+.3*smoothstep(4,20,Bm.z)));
+// Rain staining on tall walls at the scale of the whole facade (still visible kilometres away):
+// broad dark drips from the parapet down, varying along the wall.
+float2 su3=float2(across*.006,-h*.0007);
+float macro=Texture2DSampleGrad(Grime,GrimeSampler,su3+.21,ddx(su3),ddy(su3)).r;
+
+float3 col=Color.rgb*lerp(1,.9+.18*wear.r,detail);
+// Concrete: mottled pours and speckle.
+col*=lerp(1,(.8+.34*blotch)*lerp(1,.9+.2*speck,detail),concrete);
+// Chipped paint at the edges shows dark steel.
+col=lerp(col,lerp(Color.rgb*1.12,float3(.16,.17,.18),paint),edge*.38);
+// Rain and rust streaks down vertical faces: strongest under the top edge, longer on tall walls.
+float runL=clamp(Bm.z*.4,1.2,14);
+float fromTop=exp(-top/runL)*.85+.15;
+float stain=vert*fromTop*smoothstep(.48,.8,streak)*smoothstep(.4,2,Bm.z)*k;
+float3 rust=float3(.19,.075,.03);
+col=lerp(col,lerp(col*.58,rust,paint*.85),stain*.75);
+float tall=smoothstep(8,30,Bm.z)*vert*k;
+col*=1-tall*(.22*smoothstep(.35,.75,macro)*(.4+.6*exp(-top/max(Bm.z*.5,1)))+.1*exp(-top/3));
+// Grime and dust caked low: a band of a metre or two at the base of every box taller than trim.
+float band=min(1.7,Bm.z*.55);
+float g=(1-smoothstep(0,band,h))*smoothstep(.2,.8,Bm.z)*lerp(.55,1,blotch)*k;
+float3 dust=float3(.33,.23,.13), mud=float3(.11,.075,.045);
+// Grime: dark, warm, strongest in a splash zone a third of a metre high.
+float splash=(1-smoothstep(0,.35,h))*smoothstep(.2,.8,Bm.z)*(1-up)*k;
+col=lerp(col,col*.45+mud*.6,g*.85);
+col=lerp(col,mud*1.3+dust*.15,splash*.55*(.6+.4*blotch));
+// Dust settles on what faces up, thicker in patches.
+float settle=smoothstep(.65,.95,up)*smoothstep(.15,.7,blotch*.8+.2)*k;
+col=lerp(col,dust*.9,settle*.7);
+// Brutalist repetition: formwork lifts every 1.5 m and panel joints every 3 m on big faces.
+float lift=abs(frac(h/1.5+.5)-.5)*1.5, joint=abs(frac(across/3+.5)-.5)*3;
+float seamH=(1-smoothstep(.012,.035,lift))*smoothstep(2.5,3.5,Bm.z);
+float seamV=(1-smoothstep(.012,.035,joint))*smoothstep(4,6,max(Bm.x,Bm.y));
+float seam=max(seamH,seamV*vert)*detail*k;
+col*=1-seam*.4;
+Roughness=clamp(BaseRoughness+(wear.g-.75)*.16*detail-edge*.08+stain*.12*paint+g*.08+splash*.1+settle*.35,.1,.98);
+Metallic=saturate((Metal+edge*paint*.18)*(1-stain*paint*.8)*(1-settle));
+float2 dn=Texture2DSampleGrad(NormalTex,NormalTexSampler,uv*.4,gx*.4,gy*.4).rg*2-1;
+float3 tilt=float3(0,0,sign(frac(h/1.5+.5)-.5))*seamH*.35;
+float3 d3=an.x>an.y&&an.x>an.z?float3(0,dn):(an.y>an.z?float3(dn.x,0,dn.y):float3(dn,0));
+DetailNormal=normalize(n+(d3*(.05+.06*concrete)+tilt)*detail*k);
+return col;
 """,[("DetailNormal",unreal.CustomMaterialOutputType.CMOT_FLOAT3),("Roughness",unreal.CustomMaterialOutputType.CMOT_FLOAT1),("Metallic",unreal.CustomMaterialOutputType.CMOT_FLOAT1)])
-    MEL.connect_material_property(node,"",unreal.MaterialProperty.MP_BASE_COLOR)
-    for prop in ("ROUGHNESS","METALLIC"): MEL.connect_material_property(node,prop.title(),getattr(unreal.MaterialProperty,"MP_"+prop))
-    wn=expr(m,unreal.MaterialExpressionTransform);wn.set_editor_property("transform_source_type",unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL);wn.set_editor_property("transform_type",unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD);link(node,wn,out="DetailNormal");MEL.connect_material_property(wn,"",unreal.MaterialProperty.MP_NORMAL)
-    emit=expr(m,unreal.MaterialExpressionMultiply);link(vector(m,"Color",(.5,.5,.5,1)),emit,"A");link(scalar(m,"Emissive",0),emit,"B");MEL.connect_material_property(emit,"",unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    wn=expr(m,unreal.MaterialExpressionTransform);wn.set_editor_property("transform_source_type",unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL);wn.set_editor_property("transform_type",unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD);link(node,wn,out="DetailNormal")
+    # Ray hits (Lumen hit lighting) skip the wear: there are no derivatives there, and the bounce only
+    # needs a slightly grimed tint, the smooth normal and a flat roughness.
+    cheap=expr(m,unreal.MaterialExpressionMultiply);link(color,cheap,"A");cheap.set_editor_property("const_b",.82)
+    MEL.connect_material_property(rt_switch(m,node,cheap),"",unreal.MaterialProperty.MP_BASE_COLOR)
+    MEL.connect_material_property(rt_switch(m,wn,world_n),"",unreal.MaterialProperty.MP_NORMAL)
+    MEL.connect_material_property(rt_switch(m,node,scalar(m,"RayRoughness",.8),"Roughness"),"",unreal.MaterialProperty.MP_ROUGHNESS)
+    MEL.connect_material_property(node,"Metallic",unreal.MaterialProperty.MP_METALLIC)
+    emit=expr(m,unreal.MaterialExpressionMultiply);link(color,emit,"A");link(emissive,emit,"B");MEL.connect_material_property(emit,"",unreal.MaterialProperty.MP_EMISSIVE_COLOR)
     MEL.layout_material_expressions(m);MEL.recompile_material(m);ASSETS.save_loaded_asset(m)
+    try:
+        st=MEL.get_statistics(m)
+        unreal.log("M_IndustrialHQ statistics: pixel %s, vertex %s, samplers %s"%(st.num_pixel_shader_instructions,st.num_vertex_shader_instructions,st.num_samplers))
+    except Exception as e:
+        unreal.log_warning("M_IndustrialHQ statistics unavailable: %s"%e)
 
 
 def dust_material(stone):
@@ -403,13 +504,17 @@ return Albedo.rgb*(Illum*(.22*lit+Forward*hg)+sky*Ambient*float3(.8,.86,.98));
 if os.environ.get("STELLAR_VISUAL_ONLY")=="smoke":
     smoke_material(unreal.load_asset("/Game/Visual/Textures/T_Stone"))
     unreal.log("Visual assets baked: smoke material only")
+# STELLAR_VISUAL_ONLY=industrial rebuilds the grime texture and the machine material only.
+elif os.environ.get("STELLAR_VISUAL_ONLY")=="industrial":
+    industrial(unreal.load_asset("/Game/Visual/Textures/T_Stone"),unreal.load_asset("/Game/Visual/Textures/T_Stone_N"),bake_grime())
+    unreal.log("Visual assets baked: grime texture and industrial material only")
 else:
     stone,stone_n=bake_surface("Stone")
     sand,sand_n=bake_surface("Sand",True)
     rocks()
     terrain(stone,stone_n,sand,sand_n)
     terrain(stone,stone_n,sand,sand_n,True)
-    industrial(stone,stone_n)
+    industrial(stone,stone_n,bake_grime())
     dust_material(stone)
     smoke_material(stone)
     unreal.log("Visual assets baked: textures, Nanite rocks, beveled kit and HQ materials")
