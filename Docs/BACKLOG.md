@@ -20,12 +20,12 @@ no sound.
   16 m spatial hash; `Stellar.Game.IndexEqualsBruteForce` checks every query against the full scan. `FStructureSet::Find`, `At` and
   `AStructuresActor::Snap` are linear scans; `FFactory::Relink` compares every port against every port
   on each placement, removal or load. Roads mean hundreds of pads. Add an ID map and a spatial hash.
-- [ ] **Split `AAstronautPawn` (about 1,275 lines).** It holds input, three camera modes, the brush,
-  building, inspection, save/load, toasts and the automation director. The plan's architecture section
-  warns against exactly this growth.
-- [ ] **Replace one-component-per-box structure visuals.** `AStructuresActor::Box` creates a
-  `UStaticMeshComponent` per box (a refinery is about ten). Use one authored Nanite mesh per structure
-  type, or instanced meshes with per-instance custom data instead of a material instance per colour.
+- [x] **Split `AAstronautPawn`.** Done 2026-11-11: views, sculpt tool, build tool, saves and an input
+  helper (`PlayerKeys.h`); the pawn is about 535 lines. Build-mode placement through mouse input is
+  still not covered by an automated test.
+- [x] **Replace one-component-per-box structure visuals.** Done 2026-11-11: instanced batches per
+  region and material (test site 38 components to 13). Status lights are still one component each;
+  per-instance emissive in `M_IndustrialHQ` would fold them in too.
 - [ ] **Open the milestone 0 PR** (milestone 1 item 8 is committed on the branch since 2026-11-11). `Factory.*`, `FactoryTests.cpp` and
   `MILESTONE_1.md` sit uncommitted on `milestone-0`.
 
@@ -47,12 +47,12 @@ no sound.
   are 1-3 km out (about octree level 6) and the steps match those nodes' cell size, so the faceted
   coarse mesh itself casts them. A shadow normal bias of 2-6 changed nothing. Needs denser geometry at
   that range (a lower split factor, or shadow-only detail) or a softer sun penumbra.
-- [ ] **"[VSM] Non-Nanite Marking Job Queue overflow"** appears on screen in the golden hour and
-  walking factory shots: many non-Nanite terrain sections covering the shadow map.
-- [ ] **Red speckle around the refinery chain** (`milestone_1/11_refinery_chain.png`). Not the fill
-  colour: most likely the yard's cut rim behind the chain exposing sandstone and its thin iron-ore
-  sheets (`FPlanetField::Geology`), which read as a stain. Confirm, then soften shallow-cut rock or move
-  the chain off the rim.
+- [ ] **VSM non-Nanite marking queue overflow.** With a low sun every terrain section spans many shadow
+  pages; the queue overflows into serial marking. Measured 2026-11-12 as no visible cost, and the
+  screen message is off (still logged). The cause goes with the terrain draw-count work.
+- [x] **Red speckle around the refinery chain.** Fixed 2026-11-11: a probe showed the yard floor there
+  cut 0.7-1.4 m deep, through the regolith boundary and the thin iron sheets; rock colour now fades in
+  over 0.7-2 m of depth.
 - [ ] **Cavern palette.** The cavern shot is flat grey under the lamp, dominated by the brush ring.
   The board wants teal work lights and lava-red cores: structure work lights, emissive ore veins, cave
   fog.
@@ -61,10 +61,13 @@ no sound.
 - [ ] **No audio.** No sound code exists. Machine drones, wind and distance attenuation sell scale
   cheaply.
 - [ ] **HUD.** Debug canvas text in the engine's small font. Move to UMG with a retro-futurist style;
-  give the planning view glowing link and port overlays.
+  give the planning view glowing link and port overlays. The planning inspect text overlaps the
+  pockets panel at the top right.
 - [x] **Grading.** Done 2026-11-11: warm highlights and shadows, slight desaturation and contrast,
   vignette and film grain.
-- [ ] **Time of day.** The sun only moves by key; add a slow day cycle.
+- [x] **Time of day.** Done 2026-11-11: `stellar.DayMinutes` (off by default).
+- [ ] **Golden hour foreground is very dark** (`15_golden_hour_machines`): with the haze, a low sun
+  leaves the near ground almost black. Consider more sky/fog ambient or exposure at low sun.
 - [ ] **Section view for underground sites.** `MOODBOARD.md` says it is needed; nothing schedules it.
 
 ## Engine use
@@ -72,9 +75,10 @@ no sound.
 - [ ] **Terrain on `UProceduralMeshComponent`.** Uploads copy on the game thread, pass no tangents,
   and get no distance fields or Nanite. Evaluate a custom component with its own vertex factory and
   render-thread upload.
-- [ ] **Adopt hardware ray-traced Lumen as default.** The 2026-11-10 trial cost 0.1–0.45 ms GPU and
-  fixed the cavern light leak ([VISUAL_PERFORMANCE_PASS.md](VISUAL_PERFORMANCE_PASS.md)). Test the
-  software-Lumen fallback.
+- [ ] **Hardware ray-traced Lumen as default.** Rechecked 2026-11-12: +0.1-0.35 ms GPU, fixes the
+  cavern light leak, software fallback works (`-noraytracing`). Not adopted: over eight laps memory
+  still climbs in the last lap (+76 MB against a 50 MB gate; software Lumen +14 MB). Find the growth
+  (ray tracing geometry for remeshed terrain?) first.
 - [ ] **Enhanced Input.** The pawn polls raw keys in about 42 places; nothing is rebindable.
 - [ ] **Data assets for structures and recipes.** Types, sizes, ports and recipes are hard-coded enums
   and switches across several files.

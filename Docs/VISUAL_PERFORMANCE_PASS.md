@@ -106,3 +106,62 @@ The earlier synchronous load reached 1,053 ms in a frame. Loading now keeps rend
 The final water preview rendered without material compiler failures. It fills open basin cells beneath a fixed level; solid cells are skipped rather than displacing extra water upward. The 18 generated visual assets total about 1.4 MB on disk.
 
 ![Native water preview](visual_pass/water.png)
+
+### Hardware ray-traced Lumen as the default: rechecked, not adopted, 2026-11-12
+
+**Outcome: not adopted (yet).** An eight-lap trial with the settings below failed the memory levelling
+gate: process memory was flat over laps 5-7 (about 4.13-4.15 GB) and then rose 50-76 MB in lap 8
+(gate: 50 MB). The same build with `-noraytracing` levelled off at +14 MB (about 4.03 GB) and passed
+every check (whole trial p50 / p95 / p99 4.41 / 5.75 / 7.34 ms against 4.50 / 6.25 / 7.80 with
+HWRT). Likely ray tracing geometry churn from remeshed terrain sections; to be investigated (r.RayTracing
+memory stats over a long trial) before shipping it. The settings stay out of `DefaultEngine.ini`;
+what follows was measured with them in.
+
+The four settings from the trial above were put in `Config/DefaultEngine.ini` for this check. GPUs or RHIs without
+ray tracing fall back to software Lumen on their own: the D3D12 adapter reports no ray tracing
+support, `r.RayTracing` is ignored ("Ray tracing is disabled. Reason: not supported by current RHI"),
+and Lumen uses its software path. That path was tested with `-noraytracing`, which takes the same
+adapter branch as an unsupported GPU: the game runs, and its frame times and cavern image match the
+software Lumen build from before.
+
+Rechecked now that the dust haze (volumetric fog) exists. Single-view visual bench runs
+(`-benchview=`) on one build, each pair taken back to back with no other Unreal or build process
+alive (1600 x 900, RTX 5080; the full bench crashed in the planning view on another worker's
+unfinished structure code, so views ran one at a time):
+
+| View | HWRT wall p50 / p95, GPU p50 (ms) | `-noraytracing` wall p50 / p95, GPU p50 (ms) | GPU cost |
+|---|---|---|---:|
+| 01_eye | 4.21 / 5.10, 3.39 | 3.93 / 4.77, 3.21 | +0.18 |
+| 04_cavern | 3.85 / 4.76, 2.68 | 3.36 / 4.20, 2.35 | +0.33 |
+| 06_orbit | 3.70 / 4.56, 2.89 | 3.49 / 4.24, 2.80 | +0.09 |
+
+The costs match the 2026-11-10 trial (+0.1 to +0.45 ms); volumetric fog adds no interaction worth
+measuring. The cavern keeps the fix: with ray tracing the lower-left corner is black, and with
+`-noraytracing` the sky-lit leak through the rock comes back.
+
+A 2-lap `-trial` with the new default passed every check: whole-trial p50 / p95 / p99 4.21 / 6.26 /
+7.84 ms (2026-11-10: 4.31 / 6.10 / 7.75 with HWRT, 4.43 / 6.39 / 7.65 without), worst per-stop p95
+5.9 ms, resident terrain at most 3,338 nodes / 3.28 M triangles. Process memory ended near 4.0 GB,
+against about 3.8 GB in the November 8 eight-lap run; ray tracing structures likely account for part
+of it. Two laps cannot evaluate the memory levelling gate, which needs a third lap.
+
+### "[VSM] Non-Nanite Marking Job Queue overflow", 2026-11-12
+
+The warning showed in the `15_golden_hour_machines` and `17_walking_factory` shots. Its source is
+`VirtualShadowMapBuildPerPageDrawCommands.usf`: a non-Nanite instance whose shadow covers more than 8
+pages in a clip level becomes a "large" marking job, queued so a whole thread group can share it.
+The queue holds twice the group size; jobs past that are marked serially by their own thread
+instead. Output is identical, only that pass gets slower. With a low sun every streamed terrain
+node (about 1,100, all non-Nanite procedural mesh sections) casts a long shadow across many pages
+in many clip levels, so the queue overflows.
+
+Timing from the screen messages: shot 15 (low sun) reports the overflow "0 seconds ago"; shots 16
+and 17, back under the afternoon sun, report 3 and 6 seconds ago, so the overflow happens only
+while the sun is low (the message stays on screen for 10 seconds). Total GPU time in the low-sun
+view was 3.46 ms, between 3.35 and 3.68 ms for the neighbouring views without overflow (`stat unit`
+in the same tour run). `r.Shadow.Virtual.NonNanite.IncludeInCoarsePages=0` did not stop it.
+
+Decision: no measurable cost and correct shadows, so the on-screen message is turned off
+(`r.Shadow.Virtual.AllowScreenOverflowMessages=0` in `[SystemSettings]`); it was covering the
+screenshot tours. Overflows are still logged once per type as LogRenderer warnings. The real lever
+is fewer, larger or Nanite terrain primitives: the terrain draw-count work in the backlog.
