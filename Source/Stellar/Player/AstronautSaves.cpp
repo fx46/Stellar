@@ -1,6 +1,8 @@
 #include "Player/AstronautSaves.h"
 #include "Player/AstronautPawn.h"
 #include "Terrain/PlanetTerrainActor.h"
+#include "Game/StellarWorld.h"
+#include "Game/Structures.h"
 #include "Async/Async.h"
 #include "Misc/Paths.h"
 
@@ -111,7 +113,8 @@ void UAstronautSaves::Poll()
 {
 	AAstronautPawn *P = Pawn();
 	APlanetTerrainActor *Terrain = P->Terrain;
-	if (bQueuedSave && !Terrain->IsEditPending())
+	// Road beds still waiting to be graded are part of the world being saved: wait for them too.
+	if (bQueuedSave && !Terrain->IsEditPending() && !P->Planet->GetStructures()->IsGradingPending())
 	{
 		bQueuedSave = false;
 		FWorldSaveData D = P->CaptureSave();

@@ -17,6 +17,8 @@ struct FWorldSaveData
 	FStructureSet Structures;
 	/** Machine buffers and depot stock; links are rebuilt from the structures. */
 	FFactory Factory;
+	/** Road segments (milestone 1, item 9); their graded beds are in Edits. */
+	FRoadSet Roads;
 };
 struct FWorldSaveContext
 {

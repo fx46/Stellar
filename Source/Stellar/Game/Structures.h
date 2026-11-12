@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Game/Roads.h"
 #include "InstanceDataTypes.h"
 #include "Structures.generated.h"
 
@@ -129,6 +130,35 @@ public:
 	const FFactory& GetFactory() const { return *Factory; }
 	/** Replace the structures and factory (after loading); rebuilds visuals and links. */
 	void Restore(FStructureSet&& InSet, FFactory&& InFactory);
+	/** Replace the structures, factory and roads (after loading). */
+	void Restore(FStructureSet&& InSet, FFactory&& InFactory, FRoadSet&& InRoads);
+
+	// ---- paid construction (milestone 1, item 9; see Construction.h) ----
+	/** Place and pay from Bag (nothing is taken when the placement fails). bFree: god mode and
+	 * authored layouts. OutWhy explains a refusal. Returns the new ID, or 0. */
+	uint32 PlacePaid(const FPlacementCheck& Where, EStructureType Type, FInventory& Bag, bool bFree, FString& OutWhy);
+	/** Remove and refund half its cost into Bag; refused while it holds items or when the refund
+	 * does not fit (so nothing is lost). */
+	bool RemovePaid(uint32 Id, FInventory& Bag, bool bFree, FString& OutWhy);
+
+	// ---- roads ----
+	const FRoadSet& GetRoads() const { return Roads; }
+	/** A road from Start to End (points on the ground), snapped when bSnap: the start to a road end
+	 * or a pad edge, the heading to 15 degree steps and the length to 2 m. Fills the cost. */
+	FRoadCheck CheckRoad(const FVector3d& Start, const FVector3d& End, bool bSnap) const;
+	/** Snap a road start: an existing road end within 4 m, else the middle of the nearest pad
+	 * edge within 6 m, else the point itself. */
+	FVector3d SnapRoadStart(const FVector3d& Point) const;
+	/** Build a checked road: records it, draws it and queues the grading of its bed. */
+	uint32 PlaceRoad(const FRoadCheck& Check);
+	uint32 PlaceRoadPaid(const FRoadCheck& Check, FInventory& Bag, bool bFree, FString& OutWhy);
+	bool RemoveRoad(uint32 Id);
+	bool RemoveRoadPaid(uint32 Id, FInventory& Bag, bool bFree, FString& OutWhy);
+	/** Road beds waiting to be graded (they go to the terrain one at a time). */
+	bool IsGradingPending() const { return PendingGrades.Num() > 0; }
+	/** The road preview: a translucent slab along the checked segment. */
+	void ShowRoadPreview(const FRoadCheck& Check);
+	void HideRoadPreview();
 
 	/** Ground check for a structure at a planet-frame point, turned to Forward. */
 	FPlacementCheck Check(EStructureType Type, const FVector3d& Point, const FVector3d& Forward, bool bSnap = false) const;
@@ -183,6 +213,15 @@ private:
 	/** Draw a placed structure into the shared instance batches (and its status light, if any). */
 	void AddVisuals(const FStructure& S);
 	void RemoveVisuals(uint32 Id);
+	/** The boxes a road is drawn with, in its local frame (X along it, origin at the middle of its
+	 * surface): the slab and the edge markings. */
+	void DescribeRoad(const FRoad& Road, TArray<FBoxSpec>& Out) const;
+	/** The world transform of a road's local frame (tilted with its grade). */
+	FTransform RoadFrame(const FRoad& Road) const;
+	void AddRoadVisuals(const FRoad& Road);
+	void RemoveRoadVisuals(uint32 Id);
+	/** Add box instances in the batches of the region around a frame. */
+	void AddInstances(const FTransform& Frame, const TArray<FBoxSpec>& Boxes, TArray<FBoxInstance>& Out);
 	UInstancedStaticMeshComponent* Batch(const FIntVector& Region, UMaterialInterface* Material, bool bShadow);
 	/** The world transform of a structure's local frame. */
 	FTransform Frame(const FVector3d& Position, const FVector3d& Up, const FVector3d& Forward) const;
@@ -256,6 +295,18 @@ private:
 	TMap<uint32, uint8> ShownStatus;
 
 	FStructureSet Set;
+	FRoadSet Roads;
+	/** Each road's box instances. */
+	TMap<uint32, TArray<FBoxInstance>> RoadVisuals;
+	/** Road bed gradings not yet handed to the terrain (it takes one edit at a time). */
+	TArray<FEditOp> PendingGrades;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> RoadSurface;
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> RoadMarking;
+	/** The road preview: valid and invalid slabs, each a node with three boxes. */
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<USceneComponent>> RoadPreviews;
 	TSharedPtr<FFactory> Factory;
 	/** The factory runs at a fixed step, so it behaves the same at any frame rate. */
 	double FactoryClock = 0;

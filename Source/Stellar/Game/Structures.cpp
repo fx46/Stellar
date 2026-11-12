@@ -2,6 +2,7 @@
 #include "Stellar.h"
 #include "Game/StellarWorld.h"
 #include "Game/Factory.h"
+#include "Game/Construction.h"
 #include "Terrain/PlanetTerrainActor.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -473,6 +474,9 @@ void AStructuresActor::Setup(AStellarWorld* InWorld, APlanetTerrainActor* InTerr
 	LampWorking = Planet->SolidMaterial(Lin(90, 255, 120), 0.5f, 0.f, 40.f);
 	LampStarved = Planet->SolidMaterial(Lin(255, 170, 40), 0.5f, 0.f, 40.f);
 	LampDisconnected = Planet->SolidMaterial(Lin(255, 50, 30), 0.5f, 0.f, 40.f);
+	// Roads: dark rolled concrete with pale painted edge lines and a dashed centre line.
+	RoadSurface = Planet->SolidMaterial(Lin(74, 72, 68), 0.93f);
+	RoadMarking = Planet->SolidMaterial(Lin(222, 214, 192), 0.7f);
 }
 
 UStaticMeshComponent* AStructuresActor::Box(USceneComponent* Parent, UMaterialInterface* M, const FVector& Center, const FVector& Size)
@@ -771,17 +775,31 @@ void AStructuresActor::Rebuild()
 		Ids.AddUnique(Pair.Key);
 	for (const uint32 Id : Ids)
 		RemoveVisuals(Id);
+	TArray<uint32> RoadIds;
+	RoadVisuals.GetKeys(RoadIds);
+	for (const uint32 Id : RoadIds)
+		RemoveRoadVisuals(Id);
 	// Batches emptied by the removal are kept: the structures coming back usually refill them.
 	for (const FStructure& S : Set.All())
 		AddVisuals(S);
+	for (const FRoad& R : Roads.All())
+		AddRoadVisuals(R);
 	Factory->Sync(Set);
 	Highlight(0);
 }
 
 void AStructuresActor::Restore(FStructureSet&& InSet, FFactory&& InFactory)
 {
+	Restore(MoveTemp(InSet), MoveTemp(InFactory), FRoadSet());
+}
+
+void AStructuresActor::Restore(FStructureSet&& InSet, FFactory&& InFactory, FRoadSet&& InRoads)
+{
 	Set = MoveTemp(InSet);
 	*Factory = MoveTemp(InFactory);
+	Roads = MoveTemp(InRoads);
+	// The loaded terrain edits already hold every saved road's graded bed.
+	PendingGrades.Reset();
 	FactoryClock = 0;
 	Rebuild();
 }
@@ -797,6 +815,10 @@ void AStructuresActor::Tick(float DeltaSeconds)
 		FactoryClock -= Step;
 	}
 	UpdateStatusLamps();
+	// Road beds go to the terrain one edit at a time, whenever it is free.
+	if (PendingGrades.Num() > 0 && Terrain != nullptr && Terrain->IsInitialized() && !Terrain->IsEditPending() &&
+		Terrain->RequestEdit(PendingGrades[0], nullptr))
+		PendingGrades.RemoveAt(0);
 }
 
 void AStructuresActor::UpdateStatusLamps()
@@ -877,4 +899,283 @@ FVector3d AStructuresActor::Snap(EStructureType Type, const FVector3d& Point, FV
 	const double A = FMath::RoundToDouble(FMath::Atan2(Forward.Dot(Y), Forward.Dot(X)) / Step) * Step;
 	Forward = (X * FMath::Cos(A) + Y * FMath::Sin(A)).GetSafeNormal();
 	return P;
+}
+
+// ---- paid construction ----
+
+uint32 AStructuresActor::PlacePaid(const FPlacementCheck& Where, EStructureType Type, FInventory& Bag, bool bFree, FString& OutWhy)
+{
+	if (!Where.bValid)
+	{
+		OutWhy = Where.Reason;
+		return 0;
+	}
+	const FBuildCost Cost = bFree ? FBuildCost() : Construction::CostOf(Type);
+	if (!Construction::Pay(Bag, Cost))
+	{
+		OutWhy = FString::Printf(TEXT("%s needs %s"), FStructureSet::NameOf(Type), *Construction::Describe(Cost, &Bag));
+		return 0;
+	}
+	return Place(Where, Type);
+}
+
+bool AStructuresActor::RemovePaid(uint32 Id, FInventory& Bag, bool bFree, FString& OutWhy)
+{
+	const FStructure* S = Set.Find(Id);
+	if (S == nullptr)
+	{
+		OutWhy = TEXT("nothing there");
+		return false;
+	}
+	const EStructureType Type = S->Type;
+	if (const FFactoryNode* N = Factory->Find(Id); N != nullptr && N->Holds() > 0)
+	{
+		OutWhy = TEXT("still holds items - empty it first (Shift+E)");
+		return false;
+	}
+	const FBuildCost Refund = bFree ? FBuildCost() : Construction::RefundOf(Construction::CostOf(Type));
+	if (!Construction::CanReceive(Bag, Refund))
+	{
+		OutWhy = FString::Printf(TEXT("pockets too full for the refund (%s)"), *Construction::Describe(Refund));
+		return false;
+	}
+	if (!Remove(Id))
+	{
+		OutWhy = TEXT("can't remove it");
+		return false;
+	}
+	Construction::Receive(Bag, Refund);
+	OutWhy = Refund.Num() > 0 ? FString::Printf(TEXT("recovered %s"), *Construction::Describe(Refund)) : FString();
+	return true;
+}
+
+// ---- roads ----
+
+FVector3d AStructuresActor::SnapRoadStart(const FVector3d& Point) const
+{
+	FVector3d End;
+	if (Roads.NearestEnd(Point, 4.0, End))
+		return End;
+	// The middle of the nearest pad edge: roads leave foundations square to them.
+	FVector3d Best = Point;
+	double Closest = 6.0;
+	Set.ForEachNear(Point, 12.0, [&](const FStructure& S)
+	{
+		if (S.Type != EStructureType::FoundationPad)
+			return;
+		const FVector3d Side = S.Up.Cross(S.Forward);
+		for (const FVector3d& Edge : {S.Forward, -S.Forward, Side, -Side})
+		{
+			const FVector3d Mid = S.Position + Edge * 4.0;
+			const double D = FVector3d::Dist(Mid, Point);
+			if (D < Closest)
+			{
+				Closest = D;
+				Best = Mid;
+			}
+		}
+	});
+	return Best;
+}
+
+FRoadCheck AStructuresActor::CheckRoad(const FVector3d& StartPoint, const FVector3d& EndPoint, bool bSnap) const
+{
+	const FPlanetTerrain& T = Terrain->GetTerrain();
+	const FTerrainEdits* Edits = Terrain->GetEdits();
+	// The ground's radius under a column: traced down from well above the deepest allowed cut.
+	auto GroundAt = [&](const FVector3d& P, const FVector3d& Up, double& OutRadius)
+	{
+		const double Above = Roads::MaxRelief + 6.0;
+		FVector3d Hit;
+		if (!T.Trace(P + Up * Above, -Up, Above * 2.0 + 6.0, Edits, Hit))
+			return false;
+		OutRadius = Hit.Length();
+		return true;
+	};
+	FRoad R;
+	R.Width = Roads::DefaultWidth;
+	R.Start = bSnap ? SnapRoadStart(StartPoint) : StartPoint;
+	R.End = EndPoint;
+	if (bSnap)
+	{
+		FVector3d Joined;
+		if (Roads.NearestEnd(EndPoint, 4.0, Joined) && FVector3d::Dist(Joined, R.Start) > 1.0)
+			R.End = Joined; // meets another road's end exactly
+		else
+		{
+			// Heading in 15 degree steps in the nearest pad's frame (or the site's), length in 2 m
+			// steps, the end on the ground there.
+			const FVector3d Up = R.Start.GetSafeNormal();
+			const FStructure* Anchor = Set.Nearest(EStructureType::FoundationPad, R.Start, 32);
+			FVector3d X = Anchor ? Anchor->Forward : Planet->SiteForward;
+			X = (X - Up * X.Dot(Up)).GetSafeNormal();
+			if (X.IsNearlyZero())
+				X = Up.Cross(FVector3d(0, 1, 0)).GetSafeNormal();
+			const FVector3d Y = Up.Cross(X);
+			const FVector3d D = EndPoint - R.Start;
+			const FVector3d H = D - Up * D.Dot(Up);
+			const double Step = UE_DOUBLE_PI / 12;
+			const double A = FMath::RoundToDouble(FMath::Atan2(H.Dot(Y), H.Dot(X)) / Step) * Step;
+			const double Length = FMath::Max(Roads::LengthStep, FMath::RoundToDouble(H.Length() / Roads::LengthStep) * Roads::LengthStep);
+			const FVector3d Flat = R.Start + (X * FMath::Cos(A) + Y * FMath::Sin(A)) * Length;
+			double Radius = 0;
+			R.End = GroundAt(Flat, Flat.GetSafeNormal(), Radius) ? Flat.GetSafeNormal() * Radius : Flat;
+		}
+	}
+	if (FVector3d::Dist(R.Start, R.End) < 0.5)
+	{
+		FRoadCheck C;
+		C.Road = R;
+		C.Reason = TEXT("click where the road should end");
+		return C;
+	}
+	return Roads::Evaluate(R, GroundAt, Set);
+}
+
+uint32 AStructuresActor::PlaceRoad(const FRoadCheck& Check)
+{
+	if (!Check.bValid)
+		return 0;
+	const uint32 Id = Roads.Add(Check.Road);
+	AddRoadVisuals(*Roads.Find(Id));
+	PendingGrades.Add(Roads::GradeOp(Check.Road));
+	return Id;
+}
+
+uint32 AStructuresActor::PlaceRoadPaid(const FRoadCheck& Check, FInventory& Bag, bool bFree, FString& OutWhy)
+{
+	if (!Check.bValid)
+	{
+		OutWhy = Check.Reason;
+		return 0;
+	}
+	const FBuildCost Cost = bFree ? FBuildCost() : Check.Cost;
+	if (!Construction::Pay(Bag, Cost))
+	{
+		OutWhy = FString::Printf(TEXT("the road needs %s"), *Construction::Describe(Cost, &Bag));
+		return 0;
+	}
+	return PlaceRoad(Check);
+}
+
+bool AStructuresActor::RemoveRoad(uint32 Id)
+{
+	if (!Roads.Remove(Id))
+		return false;
+	RemoveRoadVisuals(Id);
+	return true;
+}
+
+bool AStructuresActor::RemoveRoadPaid(uint32 Id, FInventory& Bag, bool bFree, FString& OutWhy)
+{
+	const FRoad* R = Roads.Find(Id);
+	if (R == nullptr)
+	{
+		OutWhy = TEXT("nothing there");
+		return false;
+	}
+	// The graded bed stays (it is terrain); the slab's materials come half back.
+	const FBuildCost Refund = bFree ? FBuildCost() : Construction::RefundOf(Construction::RoadCost(R->Length(), R->Width));
+	if (!Construction::CanReceive(Bag, Refund))
+	{
+		OutWhy = FString::Printf(TEXT("pockets too full for the refund (%s)"), *Construction::Describe(Refund));
+		return false;
+	}
+	RemoveRoad(Id);
+	Construction::Receive(Bag, Refund);
+	OutWhy = Refund.Num() > 0 ? FString::Printf(TEXT("recovered %s"), *Construction::Describe(Refund)) : FString();
+	return true;
+}
+
+void AStructuresActor::DescribeRoad(const FRoad& Road, TArray<FBoxSpec>& Out) const
+{
+	Out.Reset();
+	const double L = Road.Length(), W = Road.Width;
+	// The slab's top 5 cm above the graded bed, so the mesh's interpolation never pokes through.
+	Out.Add({RoadSurface, FVector(0, 0, -0.1), FVector(L, W, 0.3), false});
+	for (const double S : {-1.0, 1.0})
+		Out.Add({RoadMarking, FVector(0, S * (W * 0.5 - 0.3), 0.055), FVector(FMath::Max(0.1, L - 0.4), 0.15, 0.01), false});
+	if (Road.Lanes == 2 && !Road.bOneWay)
+	{
+		// A dashed centre line: 2 m dashes every 4 m, centred on the segment.
+		const int32 Dashes = FMath::FloorToInt32(L / 4.0);
+		for (int32 I = 0; I < Dashes; I++)
+			Out.Add({RoadMarking, FVector((I - (Dashes - 1) * 0.5) * 4.0, 0, 0.055), FVector(2.0, 0.12, 0.01), false});
+	}
+}
+
+FTransform AStructuresActor::RoadFrame(const FRoad& Road) const
+{
+	const FVector3d Along = (Road.End - Road.Start).GetSafeNormal();
+	const FVector3d Up = Road.Up();
+	const FVector3d Tilted = (Up - Along * Up.Dot(Along)).GetSafeNormal();
+	return Frame((Road.Start + Road.End) * 0.5, Tilted, Along);
+}
+
+void AStructuresActor::AddInstances(const FTransform& Placement, const TArray<FBoxSpec>& Boxes, TArray<FBoxInstance>& Out)
+{
+	const FVector World = Placement.GetLocation();
+	const double Cell = RegionSize * UU;
+	const FIntVector Region(int32(FMath::FloorToDouble(World.X / Cell)), int32(FMath::FloorToDouble(World.Y / Cell)),
+		int32(FMath::FloorToDouble(World.Z / Cell)));
+	const FVector RegionOrigin = FVector(Region) * Cell;
+	for (const FBoxSpec& B : Boxes)
+	{
+		FTransform Placed = FTransform(FQuat::Identity, B.Center * UU, B.Size) * Placement;
+		UInstancedStaticMeshComponent* C = Batch(Region, B.Material, B.Size.GetMin() >= 0.1);
+		Placed.AddToTranslation(-RegionOrigin);
+		Out.Add({C, C->AddInstanceById(Placed, false)});
+	}
+}
+
+void AStructuresActor::AddRoadVisuals(const FRoad& Road)
+{
+	TArray<FBoxSpec> Boxes;
+	DescribeRoad(Road, Boxes);
+	AddInstances(RoadFrame(Road), Boxes, RoadVisuals.FindOrAdd(Road.Id));
+}
+
+void AStructuresActor::RemoveRoadVisuals(uint32 Id)
+{
+	if (TArray<FBoxInstance>* Mine = RoadVisuals.Find(Id))
+	{
+		for (const FBoxInstance& I : *Mine)
+			I.Batch->RemoveInstanceById(I.Id);
+		RoadVisuals.Remove(Id);
+	}
+}
+
+void AStructuresActor::ShowRoadPreview(const FRoadCheck& Check)
+{
+	if (RoadPreviews.Num() == 0)
+		for (UMaterialInterface* M : {GhostValid.Get(), GhostInvalid.Get()})
+		{
+			USceneComponent* Node = NewObject<USceneComponent>(this);
+			Node->SetMobility(EComponentMobility::Movable);
+			Node->SetupAttachment(Root);
+			Node->RegisterComponent();
+			Box(Node, M, FVector(0, 0, -0.05), FVector(1, 1, 0.3));
+			Node->SetVisibility(false, true);
+			RoadPreviews.Add(Node);
+		}
+	const FRoad& R = Check.Road;
+	const bool bDrawable = FVector3d::Dist(R.Start, R.End) > 0.1;
+	for (int32 I = 0; I < RoadPreviews.Num(); I++)
+	{
+		const bool bShow = bDrawable && (I == 0) == Check.bValid;
+		RoadPreviews[I]->SetVisibility(bShow, true);
+		if (!bShow)
+			continue;
+		RoadPreviews[I]->SetWorldTransform(RoadFrame(R));
+		TArray<USceneComponent*> Parts;
+		RoadPreviews[I]->GetChildrenComponents(false, Parts);
+		if (Parts.Num() > 0)
+			Parts[0]->SetRelativeScale3D(FVector(R.Length(), R.Width, 0.3));
+	}
+}
+
+void AStructuresActor::HideRoadPreview()
+{
+	for (USceneComponent* C : RoadPreviews)
+		C->SetVisibility(false, true);
 }

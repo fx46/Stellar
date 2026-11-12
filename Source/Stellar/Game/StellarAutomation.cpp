@@ -322,6 +322,23 @@ void AStellarAutomation::BuildShots()
 			   bWorking ? TEXT("working") : TEXT("not working"));
 	}));
 	Steps.Add(Shot(TEXT("11_refinery_chain")));
+
+	// Milestone 1 item 9: a road across the yard and a ramp off its edge onto the plain, through
+	// the same checks the player's road tool uses (unsnapped, so the layout is fixed), graded by
+	// queued terrain edits. The ramp's far end sits on the plain, held to 10 %.
+	Steps.Add(Do([P, W, T, S]() {
+		AStructuresActor *St = W->GetStructures();
+		const FRoadCheck Yard = St->CheckRoad(S.At(-6, 14, 0), S.At(-30, 14, 0), false);
+		const uint32 YardId = St->PlaceRoad(Yard);
+		const double Run = 28;
+		const double Plain = (T->GetTerrain().SurfaceAt(S.At(-30 - Run, 14, 0)) - S.Centre).Dot(S.Up);
+		const FRoadCheck Ramp = St->CheckRoad(S.At(-30, 14, 0), S.At(-30 - Run, 14, FMath::Clamp(Plain, -0.1 * Run, 0.1 * Run)), false);
+		const uint32 RampId = St->PlaceRoad(Ramp);
+		UE_LOG(LogStellar, Display, TEXT("Road kit: yard road #%u (%s), ramp #%u (%s)"), YardId, *Yard.Reason, RampId, *Ramp.Reason);
+		P()->DirectFreeCam(S.At(-8, -6, 10), S.At(-40, 16, -1));
+	}));
+	Steps.Add(WaitIdle(6));
+	Steps.Add(Shot(TEXT("12_road_and_ramp")));
 }
 
 // ---------------- the technical gate ----------------

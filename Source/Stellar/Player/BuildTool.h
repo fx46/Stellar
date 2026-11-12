@@ -31,13 +31,18 @@ public:
 	uint32 Selected = 0;
 	/** What is under the planning cursor (or the crosshair, when inspecting), line by line. */
 	TArray<FString> Inspect;
+	/** Road mode (key 5): click the start, then the end; segments chain on from the last end. */
+	bool bRoadMode = false;
+	bool bRoadStarted = false;
+	FVector3d RoadStart = FVector3d::ZeroVector;
+	FRoadCheck RoadPlacement;
 
 	/** The naming dialog is open (input goes to it). */
 	bool IsRenaming() const { return RenameOverlay.IsValid(); }
 
 	// ---- keys ----
 	void ToggleBuildMode();
-	/** 1-4 choose the type, R / Shift+R rotate (build mode, without Ctrl). */
+	/** 1-4 choose the type, 5 roads, R / Shift+R rotate (build mode, without Ctrl). */
 	void HandleBuildKeys(const FPlayerKeys &Keys, bool bShift);
 	void ToggleSnap();
 	/** Wheel in build mode: rotate. */
@@ -64,6 +69,10 @@ public:
 
 private:
 	AAstronautPawn *Pawn() const;
+	/** Road mode's part of UpdateBuild. */
+	void UpdateRoad(const FPlayerKeys &Keys, const FVector3d &Hit, bool bInReachToPlace);
+	/** RMB / X: remove the hovered structure, or else the road under the hit, with its refund. */
+	void RemoveAt(const FVector3d &Hit);
 
 	double BuildYawDeg = 0;
 	uint32 Hovered = 0;

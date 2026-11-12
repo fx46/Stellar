@@ -84,7 +84,8 @@ void AStellarHUD::DrawHUD()
 		const FPlacementCheck& C = P->GetPlacement();
 		Line(P->IsSnapping() ? TEXT("SNAP ON: pads 8 m, other structures 1 m, rotation 15 deg") : TEXT("SNAP OFF: free placement"), Cx - 170, By,
 			 FLinearColor(0.7f, 0.8f, 0.7f));
-		Line(FString::Printf(TEXT("BUILD  %s   (1 pad  2 depot  3 beacon  4 refinery,  R / wheel rotate)"), FStructureSet::NameOf(P->GetBuildType())), Cx - 170, By,
+		Line(FString::Printf(TEXT("BUILD  %s   (1 pad  2 depot  3 beacon  4 refinery  5 road,  R / wheel rotate)"),
+			P->IsRoadMode() ? TEXT("Road") : FStructureSet::NameOf(P->GetBuildType())), Cx - 170, By,
 			FLinearColor(0.95f, 0.8f, 0.4f));
 		Line(P->HasPlacementTarget() ? (C.bValid ? TEXT("LMB place - ") : TEXT("blocked - ")) + C.Reason : FString(TEXT("aim at the ground")),
 			Cx - 170, By, C.bValid ? FLinearColor(0.6f, 1.f, 0.6f) : FLinearColor(1.f, 0.5f, 0.35f));

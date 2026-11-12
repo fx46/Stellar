@@ -3,6 +3,7 @@
 #include "Player/PlayerFrame.h"
 #include "Player/PlayerKeys.h"
 #include "Game/Factory.h"
+#include "Game/Construction.h"
 #include "Game/StellarWorld.h"
 #include "Terrain/PlanetTerrainActor.h"
 
@@ -38,12 +39,14 @@ AAstronautPawn *UAstronautBuildTool::Pawn() const
 void UAstronautBuildTool::ToggleBuildMode()
 {
 	bBuildMode = !bBuildMode;
-	Pawn()->Toast(bBuildMode ? TEXT("Build mode: 1-4 type, R rotate, LMB place, RMB or X remove, T to leave") : TEXT("Build mode off"),
+	Pawn()->Toast(bBuildMode ? TEXT("Build mode: 1-4 type, 5 road, R rotate, LMB place, RMB or X remove, T to leave") : TEXT("Build mode off"),
 				  FLinearColor(0.85f, 0.75f, 0.4f));
 }
 
 void UAstronautBuildTool::HandleBuildKeys(const FPlayerKeys &Keys, bool bShift)
 {
+	const EStructureType Before = BuildType;
+	const bool bWasRoad = bRoadMode;
 	if (Keys.Pressed(EKeys::One))
 		BuildType = EStructureType::FoundationPad;
 	if (Keys.Pressed(EKeys::Two))
@@ -52,6 +55,22 @@ void UAstronautBuildTool::HandleBuildKeys(const FPlayerKeys &Keys, bool bShift)
 		BuildType = EStructureType::Beacon;
 	if (Keys.Pressed(EKeys::Four))
 		BuildType = EStructureType::Refinery;
+	if (Keys.Pressed(EKeys::One) || Keys.Pressed(EKeys::Two) || Keys.Pressed(EKeys::Three) || Keys.Pressed(EKeys::Four))
+	{
+		bRoadMode = false;
+		bRoadStarted = false;
+		if (BuildType != Before || bWasRoad)
+			Pawn()->Toast(FString::Printf(TEXT("%s: %s"), FStructureSet::NameOf(BuildType), *Construction::Describe(Construction::CostOf(BuildType))),
+						  FLinearColor(0.85f, 0.75f, 0.4f));
+	}
+	if (Keys.Pressed(EKeys::Five) && !bRoadMode)
+	{
+		bRoadMode = true;
+		bRoadStarted = false;
+		Pawn()->Toast(FString::Printf(TEXT("Road: LMB start, LMB end (chains on), RMB cancel; %.1f Stone per metre, ramps up to %.0f%%"),
+										Construction::RoadStonePerMetre, Roads::MaxGrade * 100),
+					  FLinearColor(0.85f, 0.75f, 0.4f));
+	}
 	if (Keys.Pressed(EKeys::R))
 		BuildYawDeg += bShift ? -15 : 15;
 }
@@ -66,7 +85,10 @@ void UAstronautBuildTool::HidePreview()
 {
 	AAstronautPawn *P = Pawn();
 	if (P->Planet->GetStructures() != nullptr)
+	{
 		P->Planet->GetStructures()->HidePreview();
+		P->Planet->GetStructures()->HideRoadPreview();
+	}
 	bPlacementTarget = false;
 }
 
@@ -93,8 +115,16 @@ void UAstronautBuildTool::UpdateBuild(const FPlayerKeys &Keys, const FVector3d &
 	if (!bHit)
 	{
 		S->HidePreview();
+		S->HideRoadPreview();
 		return;
 	}
+	if (bRoadMode)
+	{
+		S->HidePreview();
+		UpdateRoad(Keys, Hit, bInReachToPlace);
+		return;
+	}
+	S->HideRoadPreview();
 	const FVector3d Up = Hit.GetSafeNormal();
 	const FVector3d Base = bPlanning ? P->Views->PlanHeading : P->Heading;
 	FVector3d Forward = RotateAbout(Orthonormal(Base, Up, Base), Up, FMath::DegreesToRadians(BuildYawDeg));
@@ -107,28 +137,127 @@ void UAstronautBuildTool::UpdateBuild(const FPlayerKeys &Keys, const FVector3d &
 		Placement.bValid = false;
 		Placement.Reason = TEXT("too far - walk closer, or plan it from above (O)");
 	}
+	// The price, and whether the pockets hold it (god mode builds free).
+	if (Placement.bValid && !P->Suit.bGodMode)
+	{
+		const FBuildCost Cost = Construction::CostOf(BuildType);
+		if (Construction::CanPay(P->Inventory, Cost))
+			Placement.Reason += TEXT(" - costs ") + Construction::Describe(Cost);
+		else
+		{
+			Placement.bValid = false;
+			Placement.Reason = TEXT("needs ") + Construction::Describe(Cost, &P->Inventory);
+		}
+	}
 	S->ShowPreview(BuildType, Placement);
 	if (P->IsLoading() || P->bAutomated || P->bToolClickConsumed || (!bPlanning && Keys.CursorShown()))
 		return;
 	if (Keys.Pressed(EKeys::LeftMouseButton))
 	{
-		if (Placement.bValid)
-		{
-			const uint32 Id = S->Place(Placement, BuildType);
-			P->Toast(FString::Printf(TEXT("Placed %s #%u"), FStructureSet::NameOf(BuildType), Id), FLinearColor(0.6f, 1.f, 0.6f));
-		}
+		FString Why;
+		const FBuildCost Cost = P->Suit.bGodMode ? FBuildCost() : Construction::CostOf(BuildType);
+		if (const uint32 Id = S->PlacePaid(Placement, BuildType, P->Inventory, P->Suit.bGodMode, Why))
+			P->Toast(FString::Printf(TEXT("Placed %s #%u for %s"), FStructureSet::NameOf(BuildType), Id, *Construction::Describe(Cost)),
+					 FLinearColor(0.6f, 1.f, 0.6f));
 		else
-			P->Toast(FString::Printf(TEXT("Can't place: %s"), *Placement.Reason), FLinearColor(1.f, 0.5f, 0.3f));
+			P->Toast(FString::Printf(TEXT("Can't place: %s"), *Why), FLinearColor(1.f, 0.5f, 0.3f));
 	}
-	if ((Keys.Pressed(EKeys::RightMouseButton) || Keys.Pressed(EKeys::X)) && Hovered != 0)
+	if (Keys.Pressed(EKeys::RightMouseButton) || Keys.Pressed(EKeys::X))
+		RemoveAt(Hit);
+}
+
+void UAstronautBuildTool::RemoveAt(const FVector3d &Hit)
+{
+	AAstronautPawn *P = Pawn();
+	AStructuresActor *S = P->Planet->GetStructures();
+	FString Why;
+	if (Hovered != 0)
 	{
 		const FStructure *Found = S->GetSet().Find(Hovered);
 		const FString Name = Found != nullptr ? FStructureSet::NameOf(Found->Type) : TEXT("structure");
-		if (S->Remove(Hovered))
-			P->Toast(FString::Printf(TEXT("Removed %s #%u"), *Name, Hovered), FLinearColor(1.f, 0.8f, 0.5f));
+		if (S->RemovePaid(Hovered, P->Inventory, P->Suit.bGodMode, Why))
+			P->Toast(FString::Printf(TEXT("Removed %s #%u%s%s"), *Name, Hovered, Why.IsEmpty() ? TEXT("") : TEXT(", "), *Why), FLinearColor(1.f, 0.8f, 0.5f));
 		else if (Found != nullptr)
-			P->Toast(FString::Printf(TEXT("%s #%u still holds items - empty it first (Shift+E)"), *Name, Hovered), FLinearColor(1.f, 0.5f, 0.3f));
+			P->Toast(FString::Printf(TEXT("%s #%u: %s"), *Name, Hovered, *Why), FLinearColor(1.f, 0.5f, 0.3f));
 		Hovered = 0;
+		return;
+	}
+	if (const FRoad *Road = S->GetRoads().At(Hit))
+	{
+		const uint32 Id = Road->Id;
+		if (S->RemoveRoadPaid(Id, P->Inventory, P->Suit.bGodMode, Why))
+			P->Toast(FString::Printf(TEXT("Removed road #%u%s%s"), Id, Why.IsEmpty() ? TEXT("") : TEXT(", "), *Why), FLinearColor(1.f, 0.8f, 0.5f));
+		else
+			P->Toast(FString::Printf(TEXT("Road #%u: %s"), Id, *Why), FLinearColor(1.f, 0.5f, 0.3f));
+	}
+}
+
+void UAstronautBuildTool::UpdateRoad(const FPlayerKeys &Keys, const FVector3d &Hit, bool bInReachToPlace)
+{
+	AAstronautPawn *P = Pawn();
+	AStructuresActor *S = P->Planet->GetStructures();
+	const bool bPlanning = P->Mode == EViewMode::Planning;
+	const bool bReady = !(P->IsLoading() || P->bAutomated || P->bToolClickConsumed || (!bPlanning && Keys.CursorShown()));
+	if (!bRoadStarted)
+	{
+		S->HideRoadPreview();
+		const FVector3d Start = bSnap ? S->SnapRoadStart(Hit) : Hit;
+		Placement = FPlacementCheck();
+		Placement.Position = Start;
+		Placement.bValid = bInReachToPlace;
+		Placement.Reason = bInReachToPlace ? TEXT("road start (snaps to pad edges and road ends)") : TEXT("too far - walk closer, or plan it from above (O)");
+		if (bReady && Keys.Pressed(EKeys::LeftMouseButton) && bInReachToPlace)
+		{
+			RoadStart = Start;
+			bRoadStarted = true;
+		}
+		if (bReady && (Keys.Pressed(EKeys::RightMouseButton) || Keys.Pressed(EKeys::X)))
+			RemoveAt(Hit);
+		return;
+	}
+	RoadPlacement = S->CheckRoad(RoadStart, Hit, bSnap);
+	Placement = FPlacementCheck();
+	Placement.Position = RoadPlacement.Road.End;
+	Placement.bValid = RoadPlacement.bValid;
+	Placement.Reason = TEXT("road ") + RoadPlacement.Reason;
+	if (Placement.bValid && !P->Suit.bGodMode)
+	{
+		if (Construction::CanPay(P->Inventory, RoadPlacement.Cost))
+			Placement.Reason += TEXT(" - costs ") + Construction::Describe(RoadPlacement.Cost);
+		else
+		{
+			Placement.bValid = false;
+			Placement.Reason = TEXT("road needs ") + Construction::Describe(RoadPlacement.Cost, &P->Inventory);
+		}
+	}
+	FRoadCheck Shown = RoadPlacement;
+	Shown.bValid = Placement.bValid;
+	S->ShowRoadPreview(Shown);
+	if (!bReady)
+		return;
+	if (Keys.Pressed(EKeys::RightMouseButton) || Keys.Pressed(EKeys::X))
+	{
+		bRoadStarted = false;
+		S->HideRoadPreview();
+		P->Toast(TEXT("Road cancelled"));
+		return;
+	}
+	if (Keys.Pressed(EKeys::LeftMouseButton))
+	{
+		FString Why = Placement.Reason;
+		const FBuildCost Cost = P->Suit.bGodMode ? FBuildCost() : RoadPlacement.Cost;
+		if (Placement.bValid)
+		{
+			if (const uint32 Id = S->PlaceRoadPaid(RoadPlacement, P->Inventory, P->Suit.bGodMode, Why))
+			{
+				P->Toast(FString::Printf(TEXT("Built road #%u: %.0f m, grade %+.0f%%, for %s"), Id, RoadPlacement.Road.Run(),
+										 RoadPlacement.Road.Grade() * 100, *Construction::Describe(Cost)),
+						 FLinearColor(0.6f, 1.f, 0.6f));
+				RoadStart = RoadPlacement.Road.End; // the next segment starts where this one ends
+				return;
+			}
+		}
+		P->Toast(FString::Printf(TEXT("Can't build: %s"), *Why), FLinearColor(1.f, 0.5f, 0.3f));
 	}
 }
 
@@ -159,6 +288,10 @@ void UAstronautBuildTool::UpdateInspect(const FVector3d &Hit, bool bHit)
 		Inspect.Append(Structures->GetFactory().Describe(S->Id, Structures->GetSet()));
 	}
 	Inspect.Add(FString::Printf(TEXT("%s, hardness x%.1f"), FPlanetField::MaterialName(Rock.Material), Rock.Hardness));
+	if (Hovered == 0)
+		if (const FRoad *Road = Structures->GetRoads().At(Hit))
+			Inspect.Add(FString::Printf(TEXT("Road #%u: %.0f m, grade %+.0f%%, %.0f m wide, %d lanes"), Road->Id, Road->Run(), Road->Grade() * 100,
+										Road->Width, int32(Road->Lanes)));
 	if (const FDeposit *D = T.Field.DepositAt(Hit - N * 1.0))
 		Inspect.Add(D->Name);
 	Inspect.Add(FString::Printf(TEXT("ground %+.1f m, slope %.0f deg"), Hit.Length() - R,
