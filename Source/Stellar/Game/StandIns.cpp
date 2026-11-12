@@ -142,6 +142,9 @@ void StandIns::DrillCrawler(FKit &K, const FStandInPalette &P)
 	{
 		K.Cyl(P.Rust, FVector(-9, 3 * S, 16.2), 0.55, 6.5);
 		K.Cyl(P.SteelDark, FVector(-9, 3 * S, 19.5), 0.65, 0.4);
+		K.Plume(FVector(-9, 3 * S, 19.8), FKit::EPlume::Smoke, 1.3);
+		// Dust thrown up behind each track unit, as if it had just crawled forward.
+		K.Plume(FVector(-15, 7 * S, 0.6), FKit::EPlume::Dust, 1.0);
 		K.Cyl(P.Rust, FVector(-6, 4.6 * S, 13.8), 1.3, 8, FRotator(-90, 0, 0));
 	}
 	for (int32 I = 0; I <= 8; I++)
@@ -164,6 +167,7 @@ void StandIns::WalkingFactory(FKit &K, const FStandInPalette &P)
 	K.Box(P.Concrete, FVector(8, -4, 37.5), FVector(8, 8, 3));
 	K.Cyl(P.Rust, FVector(-8, 4, 44), 1.7, 18);
 	K.Cyl(P.SteelDark, FVector(-8, 4, 53.2), 2.0, 0.6);
+	K.Plume(FVector(-8, 4, 53.6), FKit::EPlume::Smoke, 3.2);
 	K.Box(P.Accent, FVector(0, 0, 18.6), FVector(34.1, 22.1, 0.8));
 	for (int32 S = -1; S <= 1; S += 2)
 	{

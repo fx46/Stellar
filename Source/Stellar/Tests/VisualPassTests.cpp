@@ -69,11 +69,11 @@ bool FStellarVisualAssets::RunTest(const FString &)
             TestTrue(TEXT("rock asset enables Nanite"), Mesh->GetNaniteSettings().bEnabled);
 #endif
 	}
-	for (const TCHAR *Name : {TEXT("M_TerrainHQ"), TEXT("M_Rock"), TEXT("M_IndustrialHQ"), TEXT("M_DustHQ")})
+	for (const TCHAR *Name : {TEXT("M_TerrainHQ"), TEXT("M_Rock"), TEXT("M_IndustrialHQ"), TEXT("M_DustHQ"), TEXT("M_SmokeHQ")})
 	{
 		UMaterial *M = LoadObject<UMaterial>(nullptr, *FString::Printf(TEXT("/Game/Visual/Materials/%s.%s"), Name, Name));
 		TestNotNull(TEXT("HQ material exists"), M);
-		if (M && (FString(Name) == TEXT("M_Rock") || FString(Name) == TEXT("M_IndustrialHQ") || FString(Name) == TEXT("M_DustHQ")))
+		if (M && (FString(Name) == TEXT("M_Rock") || FString(Name) == TEXT("M_IndustrialHQ") || FString(Name) == TEXT("M_DustHQ") || FString(Name) == TEXT("M_SmokeHQ")))
 			TestTrue(TEXT("material supports instances"), M->GetUsageByFlag(MATUSAGE_InstancedStaticMeshes));
 	}
 	return true;

@@ -328,11 +328,88 @@ return float3(.20,.15,.10);
     MEL.layout_material_expressions(m);MEL.recompile_material(m);ASSETS.save_loaded_asset(m)
 
 
-stone,stone_n=bake_surface("Stone")
-sand,sand_n=bake_surface("Sand",True)
-rocks()
-terrain(stone,stone_n,sand,sand_n)
-terrain(stone,stone_n,sand,sand_n,True)
-industrial(stone,stone_n)
-dust_material(stone)
-unreal.log("Visual assets baked: textures, Nanite rocks, beveled kit and HQ materials")
+def smoke_material(stone):
+    """Smoke and dust puffs (Game/Plumes): a puff's whole life runs here. The vertex shader takes
+    its age from Time and PerInstanceRandom, lifts, drifts and grows it, and turns the 1 m plane to
+    face the camera around the instance origin; the pixel shader erodes a soft disc with noise and
+    lights it from the sky atmosphere's sun illuminance (golden hour colours it, night darkens it)."""
+    m=material("M_SmokeHQ")
+    m.set_editor_property("shading_model",unreal.MaterialShadingModel.MSM_UNLIT)
+    m.set_editor_property("blend_mode",unreal.BlendMode.BLEND_TRANSLUCENT)
+    m.set_editor_property("two_sided",True)
+    m.set_editor_property("used_with_instanced_static_meshes",True)
+    m.set_editor_property("compute_fog_per_pixel",True)
+    params={n:scalar(m,n,v) for n,v in (("Life",12.),("Height",1100.),("Size0",100.),("Size1",750.),("Spread",180.),("Density",.85),("Ambient",.12),("Forward",.04))}
+    wind=vector(m,"Wind",(900,0,0,0));albedo=vector(m,"Albedo",(.11,.10,.095,1))
+    time=expr(m,unreal.MaterialExpressionTime)
+    rand=expr(m,unreal.MaterialExpressionPerInstanceRandom)
+    local=expr(m,unreal.MaterialExpressionLocalPosition)
+    # Instance origin and frame in world space; the camera relative to the origin (LWC-safe subtract).
+    zero=expr(m,unreal.MaterialExpressionConstant3Vector)
+    origin=expr(m,unreal.MaterialExpressionTransformPosition);origin.set_editor_property("transform_source_type",unreal.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_LOCAL);origin.set_editor_property("transform_type",unreal.MaterialPositionTransformSource.TRANSFORMPOSSOURCE_WORLD);link(zero,origin)
+    cam=expr(m,unreal.MaterialExpressionCameraPositionWS)
+    tocam=expr(m,unreal.MaterialExpressionSubtract);link(cam,tocam,"A");link(origin,tocam,"B")
+    upc=expr(m,unreal.MaterialExpressionConstant3Vector);upc.set_editor_property("constant",unreal.LinearColor(0,0,1,0))
+    up=expr(m,unreal.MaterialExpressionTransform);up.set_editor_property("transform_source_type",unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL);up.set_editor_property("transform_type",unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD);link(upc,up)
+    offset=expr(m,unreal.MaterialExpressionTransform);offset.set_editor_property("transform_source_type",unreal.MaterialVectorCoordTransformSource.TRANSFORMSOURCE_LOCAL);offset.set_editor_property("transform_type",unreal.MaterialVectorCoordTransform.TRANSFORM_WORLD);link(local,offset)
+    wpo=custom(m,{"Local":local,"Offset":offset,"ToCam":tocam,"Up":up,"Rand":rand,"Time":time,"Life":params["Life"],"Height":params["Height"],"Size0":params["Size0"],"Size1":params["Size1"],"Spread":params["Spread"],"Wind":wind},r"""
+float age=frac(Time/Life+Rand);
+float r2=frac(Rand*7.13+.37), r3=frac(Rand*3.71+.11);
+float3 up=normalize(Up);
+float3 V=normalize(ToCam);
+float3 right=cross(up,V); right=dot(right,right)>1e-6?normalize(right):normalize(cross(up,float3(1,0,0)));
+float3 bu=cross(V,right);
+float3 side=normalize(cross(up,right));
+float2 q=Local.xy/50;
+float size=lerp(Size0,Size1,sqrt(age));
+float3 rise=up*Height*pow(age,.75)+Wind.xyz*pow(age,1.4)+(right*(r2-.5)+side*(r3-.5))*2*Spread*sqrt(age);
+return right*q.x*size*.5+bu*q.y*size*.5+rise-Offset;
+""",[])
+    MEL.connect_material_property(wpo,"",unreal.MaterialProperty.MP_WORLD_POSITION_OFFSET)
+    # The puff's own coordinates (-1..1 across, +1 up after facing the camera), to the pixel shader.
+    q=expr(m,unreal.MaterialExpressionDivide);q.set_editor_property("const_b",50.);link(local,q,"A")
+    qi=expr(m,unreal.MaterialExpressionVertexInterpolator);link(q,qi,"VS")
+    illum=expr(m,unreal.MaterialExpressionSkyAtmosphereLightIlluminance)
+    ldir=expr(m,unreal.MaterialExpressionSkyAtmosphereLightDirection)
+    camv=expr(m,unreal.MaterialExpressionCameraVectorWS)
+    shade=custom(m,{"Q":qi,"Rand":rand,"Time":time,"Life":params["Life"],"Density":params["Density"],"Ambient":params["Ambient"],"Forward":params["Forward"],"Albedo":albedo,"Illum":illum,"LightDir":ldir,"CamVec":camv,"Noise":texture(m,"Noise",stone)},r"""
+float age=frac(Time/Life+Rand);
+float2 q=Q.xy;
+float soft=saturate(1-dot(q,q));
+float ang=Rand*6.283+age*.9; float cs=cos(ang), sn=sin(ang);
+float2 nq=float2(cs*q.x-sn*q.y,sn*q.x+cs*q.y);
+float n=Texture2DSample(Noise,NoiseSampler,nq*.32+Rand*3.7+float2(0,-age*.2)).r*.6+Texture2DSample(Noise,NoiseSampler,nq*.75+Rand*1.3).r*.4;
+float erode=lerp(.08,.55,age);
+float a=smoothstep(erode,erode+.35,n*(.35+.9*soft))*soft;
+a*=smoothstep(0,.025,age)*(1-smoothstep(.55,1,age));
+Opacity=saturate(a*Density);
+float3 L=normalize(LightDir);
+float c=dot(-normalize(CamVec),L);
+float g=.55; float hg=(1-g*g)/pow(max(1+g*g-2*g*c,1e-3),1.5);
+float lit=lerp(.4,1,saturate(.5+.5*q.y))*lerp(1,.65,soft*(1-age));
+// Sky fill is cool and neutral, not the sun's colour: smoke stays grey at golden hour.
+float sky=dot(Illum,float3(.2126,.7152,.0722));
+return Albedo.rgb*(Illum*(.22*lit+Forward*hg)+sky*Ambient*float3(.8,.86,.98));
+""",[("Opacity",unreal.CustomMaterialOutputType.CMOT_FLOAT1)])
+    fade=expr(m,unreal.MaterialExpressionDepthFade);fade.set_editor_property("fade_distance_default",300.)
+    link(shade,fade,"Opacity","Opacity")
+    MEL.connect_material_property(fade,"",unreal.MaterialProperty.MP_OPACITY)
+    MEL.connect_material_property(shade,"",unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    MEL.layout_material_expressions(m);MEL.recompile_material(m);ASSETS.save_loaded_asset(m)
+
+
+# STELLAR_VISUAL_ONLY=smoke rebuilds only the smoke material (from the saved stone texture), so the
+# other generated assets are not re-saved.
+if os.environ.get("STELLAR_VISUAL_ONLY")=="smoke":
+    smoke_material(unreal.load_asset("/Game/Visual/Textures/T_Stone"))
+    unreal.log("Visual assets baked: smoke material only")
+else:
+    stone,stone_n=bake_surface("Stone")
+    sand,sand_n=bake_surface("Sand",True)
+    rocks()
+    terrain(stone,stone_n,sand,sand_n)
+    terrain(stone,stone_n,sand,sand_n,True)
+    industrial(stone,stone_n)
+    dust_material(stone)
+    smoke_material(stone)
+    unreal.log("Visual assets baked: textures, Nanite rocks, beveled kit and HQ materials")

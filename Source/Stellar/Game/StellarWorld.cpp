@@ -4,6 +4,7 @@
 #include "Terrain/RockScatter.h"
 #include "Game/Structures.h"
 #include "Game/StandIns.h"
+#include "Game/Plumes.h"
 #include "Components/PostProcessComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Camera/PlayerCameraManager.h"
@@ -83,7 +84,7 @@ AStellarWorld::AStellarWorld()
 	SkyLight->SetIntensity(1.f);
 	// The sky light reaches volumetric fog unshadowed, so it would make cavern air glow; the haze
 	// takes its outdoor ambient from the height fog's own inscattering instead.
-	SkyLight->SetVolumetricScatteringIntensity(0.f);
+	SkyLight->SetVolumetricScatteringIntensity(0.f); // UpdateHaze raises it with the haze (above ground)
 
 	// Clouds over the plain: scale cues kilometres up (milestone 0 step 4).
 	Clouds = CreateDefaultSubobject<UVolumetricCloudComponent>(TEXT("Clouds"));
@@ -102,7 +103,7 @@ AStellarWorld::AStellarWorld()
 	S.bOverride_AutoExposureBias = true;
 	S.AutoExposureMinBrightness = 0.3f;
 	S.AutoExposureMaxBrightness = 4.f;
-	S.AutoExposureBias = -0.3f;
+	S.AutoExposureBias = BaseExposureBias;
 
 	// A restrained grade toward the moodboard's gritty photographs: slightly warm highlights and
 	// shadows, a touch less saturation and more contrast, grain and vignette. Nothing stylised; the light and the materials carry the look.
@@ -394,10 +395,16 @@ void AStellarWorld::PlaceStandIns()
 	Meshes.Cylinder = CylinderMesh;
 	Meshes.Cone = ConeMesh;
 	Meshes.Sphere = SphereMesh;
+	// The prevailing wind, across the site's view from right to left and a little away: the
+	// plumes lean the same way everywhere.
+	const FVector3d SiteRight = SiteUp.Cross(SiteForward).GetSafeNormal();
+	const FVector WindWorld = Terrain->PlanetDirToWorld((-SiteRight * 0.85 + SiteForward * 0.5).GetSafeNormal());
 	auto Make = [&](double Forward, double Side, float YawDeg, double Sink, void (*Build)(FKit &, const FStandInPalette &)) {
 		USceneComponent *Node = Group(Forward, Side, YawDeg, Sink);
 		FKit Kit(this, Node, Meshes);
 		Build(Kit, P);
+		for (const FKit::FPlume &Plume : Kit.GetPlumes())
+			Plumes::Add(this, Node, Plume, WindWorld);
 		return Node;
 	};
 	Make(7, 1.6, 0, 0.05, &StandIns::Person);
@@ -494,14 +501,32 @@ void AStellarWorld::UpdateHaze()
 	const double Ground = Terrain->GetTerrain().Field.Height(Cam.GetSafeNormal());
 	const double Depth = (R + Ground) - Cam.Length();
 	// Full haze within 6 km of the site and below 1.5 km; gone by 20 km away or 6 km up.
-	const float W = float((1.0 - FMath::SmoothStep(6000.0, 20000.0, FromSite)) * (1.0 - FMath::SmoothStep(1500.0, 6000.0, Altitude)) *
-						  (1.0 - FMath::SmoothStep(2.0, 8.0, Depth)));
-	if (FMath::Abs(W - HazeWeight) < 0.01f && !(W == 0.f && HazeWeight != 0.f) && !(W == 1.f && HazeWeight != 1.f))
-		return;
-	HazeWeight = W;
-	Haze->SetVisibility(W > 0.f);
-	Haze->SetFogDensity(HazeDensity * W);
-	Haze->SetVolumetricFog(W > 0.5f);
+	const float Open = float(1.0 - FMath::SmoothStep(2.0, 8.0, Depth));
+	const float W = float((1.0 - FMath::SmoothStep(6000.0, 20000.0, FromSite)) * (1.0 - FMath::SmoothStep(1500.0, 6000.0, Altitude))) * Open;
+	auto Changed = [](float New, float Old) { return FMath::Abs(New - Old) >= 0.01f || (New == 0.f && Old != 0.f) || (New == 1.f && Old != 1.f); };
+	if (Changed(W, HazeWeight))
+	{
+		HazeWeight = W;
+		Haze->SetVisibility(W > 0.f);
+		Haze->SetFogDensity(HazeDensity * W);
+		Haze->SetVolumetricFog(W > 0.5f);
+		// The sky fills the dust with soft light (no sun shafts, just body), but only where there
+		// is haze: underground it is zero, so cavern air stays black under the helmet lamp.
+		SkyLight->SetVolumetricScatteringIntensity(SkyHazeFill * W);
+	}
+	// A low sun leaves most ground in long shadows lit only by the sky, and the dusty sky at golden
+	// hour is dim: the near ground went almost black (15_golden_hour_machines). The open sky dome
+	// still lights it strongly in reality, so the sky light is lifted as the sun goes down - in the
+	// open only, never underground.
+	const float Low = float(1.0 - FMath::SmoothStep(4.0, 24.0, SunElevationDeg));
+	const float Sky = 1.f + LowSunSkyBoost * Low * Open;
+	if (FMath::Abs(Sky - SkyIntensity) >= 0.01f)
+	{
+		SkyIntensity = Sky;
+		SkyLight->SetIntensity(Sky);
+		// The bright low sky also pulls auto exposure down, so the ground is lifted there too.
+		PostProcess->Settings.AutoExposureBias = BaseExposureBias + LowSunExposureLift * Low * Open;
+	}
 }
 void AStellarWorld::AddDust(USceneComponent *Parent, double Scale)
 {

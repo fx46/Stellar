@@ -182,6 +182,14 @@ class STELLAR_API AStellarWorld : public AActor
 	bool bSkyDirty = true;
 	/** The haze weight last applied (0 none, 1 full), so fog parameters change only when it moves. */
 	float HazeWeight = -1.f;
+	float SkyIntensity = 1.f;
+	/** Sky light lift at a sun on the horizon (1 + this), fading out by 24 degrees. */
+	static constexpr float LowSunSkyBoost = 1.2f;
+	/** How much the sky light lights the haze's volumetric dust, at full haze. */
+	static constexpr float SkyHazeFill = 0.6f;
+	static constexpr float BaseExposureBias = -0.3f;
+	/** Exposure lift (stops) at a sun on the horizon, in the open; fades out with the sky boost. */
+	static constexpr float LowSunExposureLift = 0.9f;
 	double SunElevationDeg = 17, SunAzimuthDeg = 65;
 	double HourAngle = 0;
 	bool bHourAngleValid = false;

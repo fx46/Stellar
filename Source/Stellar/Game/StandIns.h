@@ -16,6 +16,23 @@ class UInstancedStaticMeshComponent;
 class STELLAR_API FKit
 {
   public:
+	/** What a plume emitter breathes out (Game/Plumes). */
+	enum class EPlume : uint8
+	{
+		/** Exhaust from a stack: dark, rising, drifting downwind. */
+		Smoke,
+		/** Dust kicked up at ground level: ochre, low, spreading. */
+		Dust,
+	};
+	struct FPlume
+	{
+		/** Machine-local emitter position (metres). */
+		FVector Local = FVector::ZeroVector;
+		EPlume Kind = EPlume::Smoke;
+		/** Plume size relative to a 1 m stack mouth. */
+		double Scale = 1;
+	};
+
 	struct FMeshes
 	{
 		UStaticMesh *Cube = nullptr;
@@ -37,6 +54,15 @@ class STELLAR_API FKit
 	/** Small boxes scattered over a face (centre, outward normal along an axis, extent across). */
 	void Greeble(UMaterialInterface *M, const FVector &FaceCentre, const FVector &Normal, const FVector &Across1, const FVector &Across2, int32 Count,
 				 double MaxSize, FRandomStream &Rng);
+	/** Marks a smoke or dust emitter; the caller turns them into plumes (AddPlume). */
+	void Plume(const FVector &Local, EPlume Kind, double Scale)
+	{
+		Plumes.Add({Local, Kind, Scale});
+	}
+	const TArray<FPlume> &GetPlumes() const
+	{
+		return Plumes;
+	}
 
   private:
 	void Add(UStaticMesh *Mesh, UMaterialInterface *M, const FTransform &T);
@@ -45,6 +71,7 @@ class STELLAR_API FKit
 	USceneComponent *Parent;
 	FMeshes Meshes;
 	TMap<TPair<UStaticMesh *, UMaterialInterface *>, UInstancedStaticMeshComponent *> Batches, DetailBatches;
+	TArray<FPlume> Plumes;
 };
 
 /** The palette the stand-ins share: worn industrial paint, steel, concrete, lamps. */
