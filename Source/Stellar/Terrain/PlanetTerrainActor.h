@@ -26,10 +26,10 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnTerrainEdited, const FEditResult&);
  * in one frame (no holes while it updates). Edits run off the game
  * thread too, one at a time; a finished edit triggers a remesh of the nodes it reached.
  *
- * Sections: nodes finer than GroupMinLevel get a section (component) each. Coarser nodes, which
+ * Sections: nodes finer than FGrouping::MinLevel get a section (component) each. Coarser nodes, which
  * make up most of the cut but change rarely, are drawn merged: the meshed nodes of a level under
- * one ancestor GroupLevels up share one section (one proxy, draw and ray tracing instance per
- * pass instead of up to 64), rebuilt on a worker from the kept node meshes when any of them
+ * one ancestor FGrouping::Levels up share one section (one proxy, draw and ray tracing instance per
+ * pass instead of up to 8), rebuilt on a worker from the kept node meshes when any of them
  * changes. Nodes that meshed to nothing, with no edit in reach, leave the cut for good.
  */
 UCLASS()
@@ -122,15 +122,18 @@ public:
 	virtual bool ShouldTickIfViewportsOnly() const override { return true; }
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
-	/** Nodes at least this coarse are drawn merged (64 m nodes and up, 128 m away and farther). */
-	static constexpr int32 GroupMinLevel = 3;
-	/** A merged section holds a level's nodes under one ancestor this many levels up (up to 8^2 nodes). */
-	static constexpr int32 GroupLevels = 2;
-	static bool IsGrouped(const FNodeKey& K) { return K.Level >= GroupMinLevel; }
-	static FNodeKey GroupOf(const FNodeKey& K)
+	/** Which nodes are drawn merged. Set in Initialize (command line: -terraingroupmin=, -terraingrouplevels=). */
+	struct FGrouping
 	{
-		return FNodeKey(K.Level + GroupLevels, K.X >> GroupLevels, K.Y >> GroupLevels, K.Z >> GroupLevels);
-	}
+		/** Nodes at least this coarse are drawn merged. */
+		int32 MinLevel = 3;
+		/** A merged section holds a level's nodes under one ancestor this many levels up (up to 8^Levels nodes).
+		 * One level (siblings) measured best: two levels cost about 0.1-0.2 ms of GPU (bigger bounds cull worse). */
+		int32 Levels = 1;
+		bool IsGrouped(const FNodeKey& K) const { return K.Level >= MinLevel; }
+		FNodeKey GroupOf(const FNodeKey& K) const { return FNodeKey(K.Level + Levels, K.X >> Levels, K.Y >> Levels, K.Z >> Levels); }
+	};
+	const FGrouping& GetGrouping() const { return Grouping; }
 
 private:
 	struct FBuilt
@@ -172,6 +175,7 @@ private:
 		TMap<FNodeKey, TPair<int32, uint32>> Built;
 		TMap<FNodeKey, FTerrainMeshPartPtr> Parts;
 		TMap<FNodeKey, TArray<FNodeKey>> Groups;
+		FGrouping Grouping;
 	};
 
 	struct FJobResult
@@ -230,6 +234,7 @@ private:
 	TArray<FNodeKey> GroupKeys;
 	int32 GroupAt = 0;
 	double LastStatsLog = 0;
+	FGrouping Grouping;
 	TFuture<FJobResult> Job;
 	TFuture<FEditJobResult> EditJob;
 	TFunction<void(const FEditResult&)> EditDone;

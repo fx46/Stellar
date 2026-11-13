@@ -8,6 +8,8 @@
 #include "Materials/MaterialInterface.h"
 #include "Engine/World.h"
 #include "HAL/PlatformTime.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 using Stellar::UU;
 
@@ -23,6 +25,9 @@ void APlanetTerrainActor::Initialize()
 {
 	Terrain = MakeShared<FPlanetTerrain>(RadiusMeters, Seed, LeafSizeMeters);
 	Edits = MakeShared<FTerrainEdits>(Terrain->LeafStride());
+	FParse::Value(FCommandLine::Get(), TEXT("-terraingroupmin="), Grouping.MinLevel);
+	FParse::Value(FCommandLine::Get(), TEXT("-terraingrouplevels="), Grouping.Levels);
+	Grouping.Levels = FMath::Clamp(Grouping.Levels, 1, 4);
 	if (TerrainMaterial == nullptr)
 	{
 		TerrainMaterial = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Visual/Materials/M_TerrainHQ.M_TerrainHQ"));
@@ -30,8 +35,8 @@ void APlanetTerrainActor::Initialize()
 		if (TerrainMaterial == nullptr)
 			TerrainMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"));
 	}
-	UE_LOG(LogStellar, Log, TEXT("Planet radius %.1f km, octree root level %d, leaf %.1f m (cells %.3f m)"),
-		RadiusMeters / 1000.0, Terrain->Octree.RootLevel, LeafSizeMeters, Terrain->LeafStride());
+	UE_LOG(LogStellar, Log, TEXT("Planet radius %.1f km, octree root level %d, leaf %.1f m (cells %.3f m), merged sections from level %d, %d levels up"),
+		RadiusMeters / 1000.0, Terrain->Octree.RootLevel, LeafSizeMeters, Terrain->LeafStride(), Grouping.MinLevel, Grouping.Levels);
 }
 
 void APlanetTerrainActor::SetPlanetTransform(const FVector& CenterWorld, const FQuat& Rotation)
@@ -152,6 +157,7 @@ void APlanetTerrainActor::Tick(float DeltaSeconds)
 	for (const TPair<FNodeKey, FBuilt>& Pair : Built)
 		Input.Built.Add(Pair.Key, TPair<int32, uint32>(Pair.Value.Mask, Pair.Value.EditVersion));
 	Input.Parts = Parts;
+	Input.Grouping = Grouping;
 	Input.Groups.Reserve(Groups.Num());
 	for (const TPair<FNodeKey, FGroup>& Pair : Groups)
 		Input.Groups.Add(Pair.Key, Pair.Value.Members);
@@ -212,7 +218,7 @@ APlanetTerrainActor::FJobResult APlanetTerrainActor::RunJob(TSharedRef<FPlanetTe
 		FTerrainMeshPartPtr Part = FTerrainMeshPart::FromMesh(MoveTemp(Mesh.Vertices), Mesh.Normals, MoveTemp(Mesh.Colors),
 			MoveTemp(Mesh.Indices), float(UU));
 		Out[I].Triangles = Part->NumTriangles();
-		if (IsGrouped(K))
+		if (Input.Grouping.IsGrouped(K))
 		{
 			Out[I].Part = MoveTemp(Part);
 			return;
@@ -236,9 +242,9 @@ APlanetTerrainActor::FJobResult APlanetTerrainActor::RunJob(TSharedRef<FPlanetTe
 	TSet<FNodeKey> Dirty;
 	for (const FNodeKey& K : R.Cut)
 	{
-		if (!IsGrouped(K))
+		if (!Input.Grouping.IsGrouped(K))
 			continue;
-		const FNodeKey G = GroupOf(K);
+		const FNodeKey G = Input.Grouping.GroupOf(K);
 		const FNodeResult* N = R.Nodes.Find(K);
 		if (N != nullptr && N->Part.IsValid())
 			Dirty.Add(G);
@@ -328,7 +334,7 @@ void APlanetTerrainActor::Apply(FJobResult& Result)
 
 	// Keep the meshes of remeshed grouped nodes for the next group rebuilds.
 	for (TPair<FNodeKey, FNodeResult>& Pair : Result.Nodes)
-		if (IsGrouped(Pair.Key))
+		if (Grouping.IsGrouped(Pair.Key))
 		{
 			if (Pair.Value.Part.IsValid())
 				Parts.Add(Pair.Key, MoveTemp(Pair.Value.Part));

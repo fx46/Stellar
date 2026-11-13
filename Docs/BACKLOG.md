@@ -59,8 +59,10 @@ no sound.
   that range (a lower split factor, or shadow-only detail) or a softer sun penumbra.
 - [ ] **VSM non-Nanite marking queue overflow.** With a low sun every terrain section spans many shadow
   pages; the queue overflows into serial marking. Measured 2026-11-12 as no visible cost, and the
-  screen message is off (still logged). Terrain shadows now come from cached static draw commands,
-  but the section count (the cause) is unchanged: merging far nodes is the lever.
+  screen message is off (still logged). Terrain shadows now come from cached static draw commands.
+  2026-11-13: sections merged by sibling groups (about 1,000 to 465) and the overflow still shows
+  at low sun; grandparent groups made it fire every frame. Larger non-Nanite primitives are not the
+  fix; Nanite terrain (or a far-field impostor) would be.
 - [x] **Red speckle around the refinery chain.** Fixed 2026-11-11: a probe showed the yard floor there
   cut 0.7-1.4 m deep, through the regolith boundary and the thin iron sheets; rock colour now fades in
   over 0.7-2 m of depth.
@@ -116,8 +118,13 @@ no sound.
   visible nodes (2,900 counted the pool), and turning off shadow casting above octree level 9 or 11
   saved nothing (virtual shadow maps already ignore what is past their ~42 km range). The real cost is
   ~1,100 separate draws: see the custom terrain component item, and merging far nodes.
-- [ ] **Vertex memory.** Node meshes carry double-precision `FVector` positions and normals; the
-  process sits near 3.8 GB. Use a compact vertex format.
+- [x] **Merge far terrain nodes.** Done 2026-11-13 (`VISUAL_PERFORMANCE_PASS.md`, "Fewer terrain
+  sections"): siblings of level 3 and up share a section (about 2.2x fewer sections, no GPU cost, no
+  measured frame-time change); nodes known to be empty leave the cut (20-60% fewer resident nodes).
+  Bigger groups cost GPU time. Kept node meshes for regrouping take about 47 MB: 16-bit indices per
+  node would roughly halve that.
+- [x] **Vertex memory.** Done 2026-11-13: the upload path uses float positions and packed tangents
+  (`FTerrainMeshPart`), filled on workers; no double-precision vertex arrays remain.
 - [ ] **Whole-cut swap.** A new cut appears only once every node is uploaded, consistent with the
   0.2–5 s streaming times. Near-first upload order is pointless while the cut swaps at once, and a
   subtree swap cracks at its border (transition cells depend on neighbour levels), so this needs the
