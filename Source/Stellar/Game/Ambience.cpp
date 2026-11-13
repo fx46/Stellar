@@ -11,7 +11,7 @@ namespace
 {
 	TAutoConsoleVariable<float> CVarVolume(TEXT("stellar.Volume"), 1.f, TEXT("Master volume of the world's ambience (0 = silent)."));
 
-	constexpr double UU = 100.0; // centimetres per metre
+	using Stellar::UU; // centimetres per metre (its own copy clashed in unity builds)
 
 	// The mix: the machines carry the scene, the wind is a bed under them.
 	constexpr float WindLevel = 0.45f;
