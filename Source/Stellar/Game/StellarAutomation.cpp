@@ -767,7 +767,8 @@ void AStellarAutomation::BuildQuickBench()
 		const FVector3d Next = P->GetTerrain()->GetTerrain().SurfaceAt(Along(TravelSeconds * Speed + 100) * R);
 		P->DirectWalk(End, (Next - End).GetSafeNormal(), 0);
 	}));
-	Steps.Add(WaitIdle(1));
+	// How long the terrain takes to catch up with the flight: streaming and remeshing latency.
+	Steps.Add(WaitIdle(0, &QuickSettleSeconds));
 	Measure(TEXT("far"), 6);
 }
 
@@ -798,6 +799,7 @@ void AStellarAutomation::WriteQuickBench()
 				Out += FString::Printf(TEXT(" %.2f / %.2f |"), Percentile(V, 0.5), Percentile(V, 0.95));
 			Out += TEXT("\n");
 		}
+	Out += FString::Printf(TEXT("\nTerrain settled %.2f s after the flight (streaming and remeshing).\n"), QuickSettleSeconds);
 	FFileHelper::SaveStringToFile(Out, *(Folder / TEXT("report.md")));
 	FString Csv = TEXT("seconds,phase,frame_ms,game_ms,render_ms,rhi_ms,gpu_ms\n");
 	for (const FString &Row : FrameRows)

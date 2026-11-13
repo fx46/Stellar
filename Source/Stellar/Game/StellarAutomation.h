@@ -118,6 +118,8 @@ class STELLAR_API AStellarAutomation : public AActor
 	double LastFrameTime = 0;
 	bool bRecordFrames = false;
 	double StartupSeconds = 0;
+	/** Quick benchmark: seconds for the terrain to settle after the flight. */
+	double QuickSettleSeconds = 0;
 	double MaxNodes = 0, MaxTriangles = 0;
 	TArray<FString> Checks;
 	bool bAllPass = true;
