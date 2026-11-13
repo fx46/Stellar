@@ -32,6 +32,25 @@ public:
 	FBox3f Bounds = FBox3f(ForceInit);
 	int32 NumVertices = 0;
 	int32 NumIndices = 0;
+	/** Set on the game thread when the render thread was asked to create the GPU resources. */
+	bool bUploadStarted = false;
+
+	/** Render thread: create the GPU resources from the CPU data filled on a worker. */
+	void InitResources(FRHICommandListBase& RHICmdList)
+	{
+		VertexBuffers.PositionVertexBuffer.InitResource(RHICmdList);
+		VertexBuffers.StaticMeshVertexBuffer.InitResource(RHICmdList);
+		VertexBuffers.ColorVertexBuffer.InitResource(RHICmdList);
+		IndexBuffer.InitResource(RHICmdList);
+		FLocalVertexFactory::FDataType Data;
+		VertexBuffers.PositionVertexBuffer.BindPositionVertexBuffer(&VertexFactory, Data);
+		VertexBuffers.StaticMeshVertexBuffer.BindTangentVertexBuffer(&VertexFactory, Data);
+		VertexBuffers.StaticMeshVertexBuffer.BindPackedTexCoordVertexBuffer(&VertexFactory, Data);
+		VertexBuffers.StaticMeshVertexBuffer.BindLightMapVertexBuffer(&VertexFactory, Data, 0);
+		VertexBuffers.ColorVertexBuffer.BindColorVertexBuffer(&VertexFactory, Data);
+		VertexFactory.SetData(RHICmdList, Data);
+		VertexFactory.InitResource(RHICmdList);
+	}
 
 	void ReleaseResources()
 	{
@@ -200,63 +219,90 @@ UTerrainSectionComponent::UTerrainSectionComponent(const FObjectInitializer& Obj
 	bUseAsOccluder = true;
 }
 
-FTerrainSectionDataPtr UTerrainSectionComponent::BuildRenderData(TArray<FVector>&& Vertices, TArray<FVector>&& Normals, TArray<FColor>&& Colors,
-	TArray<int32>&& Indices)
+FTerrainMeshPartPtr FTerrainMeshPart::FromMesh(TArray<FVector3f>&& Vertices, const TArray<FVector3f>& Normals, TArray<FColor>&& InColors,
+	TArray<int32>&& InIndices, float UnitsPerMeter)
 {
+	FTerrainMeshPartPtr P = MakeShared<FTerrainMeshPart, ESPMode::ThreadSafe>();
 	const int32 N = Vertices.Num();
-	if (N == 0 || Indices.Num() < 3)
-		return nullptr;
-	FTerrainSectionRenderData* D = new FTerrainSectionRenderData(GMaxRHIFeatureLevel);
-	TArray<FDynamicMeshVertex> V;
-	V.SetNumUninitialized(N);
+	P->Positions = MoveTemp(Vertices);
+	P->TangentX.SetNumUninitialized(N);
+	P->TangentZ.SetNumUninitialized(N);
 	for (int32 I = 0; I < N; I++)
 	{
-		const FVector3f P(Vertices[I]);
-		FVector3f Z(Normals.IsValidIndex(I) ? FVector3f(Normals[I]) : FVector3f::UpVector);
+		P->Positions[I] *= UnitsPerMeter;
+		FVector3f Z(Normals.IsValidIndex(I) ? Normals[I] : FVector3f::UpVector);
 		Z = Z.GetSafeNormal(UE_SMALL_NUMBER, FVector3f::UpVector);
 		const FVector3f X = (FMath::Abs(Z.Z) < 0.9f ? FVector3f::UpVector : FVector3f::ForwardVector).Cross(Z).GetSafeNormal();
-		V[I] = FDynamicMeshVertex(P, X, Z, FVector2f::ZeroVector, Colors.IsValidIndex(I) ? Colors[I] : FColor::White);
-		D->Bounds += P;
+		// As FDynamicMeshVertex packs them (basis determinant +1).
+		P->TangentX[I] = FPackedNormal(X);
+		P->TangentZ[I] = FPackedNormal(Z);
+		P->TangentZ[I].Vector.W = 127;
 	}
-	D->NumVertices = N;
-	D->NumIndices = Indices.Num() - Indices.Num() % 3;
-	D->IndexBuffer.Indices.SetNumUninitialized(D->NumIndices);
-	for (int32 I = 0; I < D->NumIndices; I++)
-		D->IndexBuffer.Indices[I] = uint32(Indices[I]);
-	Vertices.Empty();
-	Normals.Empty();
-	Colors.Empty();
-	Indices.Empty();
+	P->Colors = MoveTemp(InColors);
+	P->Colors.SetNum(N);
+	P->Indices = MoveTemp(InIndices);
+	P->Indices.SetNum(P->Indices.Num() - P->Indices.Num() % 3);
+	return P;
+}
 
-	D->VertexBuffers.InitFromDynamicVertex(&D->VertexFactory, V, 1);
-	BeginInitResource(&D->VertexBuffers.PositionVertexBuffer);
-	BeginInitResource(&D->VertexBuffers.StaticMeshVertexBuffer);
-	BeginInitResource(&D->VertexBuffers.ColorVertexBuffer);
-	BeginInitResource(&D->IndexBuffer);
-	BeginInitResource(&D->VertexFactory);
-#if RHI_RAYTRACING
-	if (IsRayTracingEnabled())
+SIZE_T FTerrainMeshPart::GetAllocatedSize() const
+{
+	return Positions.GetAllocatedSize() + TangentX.GetAllocatedSize() + TangentZ.GetAllocatedSize() + Colors.GetAllocatedSize()
+		+ Indices.GetAllocatedSize();
+}
+
+FTerrainSectionDataPtr UTerrainSectionComponent::BuildRenderData(TConstArrayView<const FTerrainMeshPart*> Parts, TConstArrayView<FVector3f> Offsets)
+{
+	check(Parts.Num() == Offsets.Num());
+	int32 NumVertices = 0, NumIndices = 0;
+	for (const FTerrainMeshPart* P : Parts)
+		if (P != nullptr && P->Indices.Num() >= 3)
+		{
+			NumVertices += P->Positions.Num();
+			NumIndices += P->Indices.Num();
+		}
+	if (NumIndices == 0)
+		return nullptr;
+	FTerrainSectionRenderData* D = new FTerrainSectionRenderData(GMaxRHIFeatureLevel);
+	FPositionVertexBuffer& PB = D->VertexBuffers.PositionVertexBuffer;
+	FStaticMeshVertexBuffer& SB = D->VertexBuffers.StaticMeshVertexBuffer;
+	FColorVertexBuffer& CB = D->VertexBuffers.ColorVertexBuffer;
+	PB.Init(NumVertices);
+	SB.Init(NumVertices, 1);
+	CB.Init(NumVertices);
+	D->IndexBuffer.Indices.SetNumUninitialized(NumIndices);
+	int32 V = 0, Ix = 0;
+	for (int32 PartIndex = 0; PartIndex < Parts.Num(); PartIndex++)
 	{
-		ENQUEUE_RENDER_COMMAND(InitTerrainSectionRayTracing)([D](FRHICommandListImmediate& RHICmdList) {
-			FRayTracingGeometryInitializer Initializer;
-			Initializer.DebugName = FName(TEXT("TerrainSection"));
-			Initializer.IndexBuffer = D->IndexBuffer.IndexBufferRHI;
-			Initializer.TotalPrimitiveCount = D->NumIndices / 3;
-			Initializer.GeometryType = RTGT_Triangles;
-			Initializer.bFastBuild = true;
-			Initializer.bAllowUpdate = false;
-			FRayTracingGeometrySegment Segment;
-			Segment.VertexBuffer = D->VertexBuffers.PositionVertexBuffer.VertexBufferRHI;
-			Segment.MaxVertices = D->VertexBuffers.PositionVertexBuffer.GetNumVertices();
-			Segment.NumPrimitives = Initializer.TotalPrimitiveCount;
-			Initializer.Segments.Add(Segment);
-			D->RayTracingGeometry.SetInitializer(Initializer);
-			D->RayTracingGeometry.InitResource(RHICmdList);
-		});
+		const FTerrainMeshPart* P = Parts[PartIndex];
+		if (P == nullptr || P->Indices.Num() < 3)
+			continue;
+		const FVector3f Offset = Offsets[PartIndex];
+		const int32 Base = V;
+		for (int32 I = 0; I < P->Positions.Num(); I++, V++)
+		{
+			const FVector3f Pos = P->Positions[I] + Offset;
+			PB.VertexPosition(V) = Pos;
+			D->Bounds += Pos;
+			// The basis FStaticMeshVertexBuffers::InitFromDynamicVertex writes for an FDynamicMeshVertex.
+			const FPackedNormal& X = P->TangentX[I];
+			const FPackedNormal& Z = P->TangentZ[I];
+			SB.SetVertexTangents(V, X.ToFVector3f(), FVector3f(GenerateYAxis(X, Z)), Z.ToFVector3f());
+			SB.SetVertexUV(V, 0, FVector2f::ZeroVector);
+			CB.VertexColor(V) = P->Colors[I];
+		}
+		for (const int32 Index : P->Indices)
+			D->IndexBuffer.Indices[Ix++] = uint32(Base + Index);
 	}
-#endif
-	// The last reference may drop on either thread; resources are always released on the render thread.
+	D->NumVertices = NumVertices;
+	D->NumIndices = NumIndices;
+	// The last reference may drop on any thread; uploaded resources are released on the render thread.
 	return FTerrainSectionDataPtr(D, [](FTerrainSectionRenderData* P) {
+		if (!P->bUploadStarted)
+		{
+			delete P; // never reached the GPU
+			return;
+		}
 		ENQUEUE_RENDER_COMMAND(ReleaseTerrainSection)([P](FRHICommandListImmediate&) {
 			P->ReleaseResources();
 			delete P;
@@ -266,6 +312,33 @@ FTerrainSectionDataPtr UTerrainSectionComponent::BuildRenderData(TArray<FVector>
 
 void UTerrainSectionComponent::SetSectionData(FTerrainSectionDataPtr InData)
 {
+	if (InData.IsValid() && !InData->bUploadStarted)
+	{
+		InData->bUploadStarted = true;
+		FTerrainSectionRenderData* D = InData.Get(); // released by the deleter, which runs after this command
+		ENQUEUE_RENDER_COMMAND(InitTerrainSection)([D](FRHICommandListImmediate& RHICmdList) {
+			D->InitResources(RHICmdList);
+#if RHI_RAYTRACING
+			if (IsRayTracingEnabled())
+			{
+				FRayTracingGeometryInitializer Initializer;
+				Initializer.DebugName = FName(TEXT("TerrainSection"));
+				Initializer.IndexBuffer = D->IndexBuffer.IndexBufferRHI;
+				Initializer.TotalPrimitiveCount = D->NumIndices / 3;
+				Initializer.GeometryType = RTGT_Triangles;
+				Initializer.bFastBuild = true;
+				Initializer.bAllowUpdate = false;
+				FRayTracingGeometrySegment Segment;
+				Segment.VertexBuffer = D->VertexBuffers.PositionVertexBuffer.VertexBufferRHI;
+				Segment.MaxVertices = D->VertexBuffers.PositionVertexBuffer.GetNumVertices();
+				Segment.NumPrimitives = Initializer.TotalPrimitiveCount;
+				Initializer.Segments.Add(Segment);
+				D->RayTracingGeometry.SetInitializer(Initializer);
+				D->RayTracingGeometry.InitResource(RHICmdList);
+			}
+#endif
+		});
+	}
 	Data = MoveTemp(InData);
 	LocalBounds = Data.IsValid() ? FBoxSphereBounds(FBox(Data->Bounds)) : FBoxSphereBounds(ForceInit);
 	UpdateBounds();

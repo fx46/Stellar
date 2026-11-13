@@ -76,9 +76,18 @@ public:
 
 	int32 CachedNodes() const;
 
+	/** Remember that the node meshed to nothing with no edit reaching it: the next cuts leave it
+	 * out (it still splits when the camera comes close). The procedural field never changes, so
+	 * this only goes stale through edits, which HoldsSurface checks separately. Bounded. */
+	void RememberEmpty(const FNodeKey& K);
+	bool IsKnownEmpty(const FNodeKey& K) const;
+	int32 KnownEmptyNodes() const;
+
 private:
 	bool MayHold(double X, double Y, double Z, double Size, int32 Depth) const;
 
 	mutable FRWLock HoldsLock;
 	mutable TMap<FNodeKey, bool> Holds;
+	mutable FRWLock EmptyLock;
+	TSet<FNodeKey> Empty;
 };

@@ -106,6 +106,26 @@ TArray<FNodeKey> FPlanetTerrain::Select(const FVector3d& C, const FTerrainEdits*
 	return Octree.Select(C, [this, &C, Edits](const FNodeKey& K) { return Visible(K, C) && HoldsSurface(K, Edits); });
 }
 
+void FPlanetTerrain::RememberEmpty(const FNodeKey& K)
+{
+	FWriteScopeLock Lock(EmptyLock);
+	if (Empty.Num() >= 200000)
+		Empty.Reset(); // a pure cache: forgetting only means meshing those nodes once more
+	Empty.Add(K);
+}
+
+bool FPlanetTerrain::IsKnownEmpty(const FNodeKey& K) const
+{
+	FReadScopeLock Lock(EmptyLock);
+	return Empty.Contains(K);
+}
+
+int32 FPlanetTerrain::KnownEmptyNodes() const
+{
+	FReadScopeLock Lock(EmptyLock);
+	return Empty.Num();
+}
+
 void FPlanetTerrain::Mesh(const FNodeKey& K, int32 CoarserFaces, const FTerrainEdits* Edits, FTransvoxelMesh& Out, bool bDense) const
 {
 	const FVector3d O = Octree.Min(K);

@@ -128,10 +128,8 @@ void APlanetTerrainActor::Tick(float DeltaSeconds)
 	{
 		if (!Job.IsReady())
 			return;
-		Pending = MakeUnique<FJobResult>(Job.Get());
+		BeginStaging(Job.Consume());
 		Job.Reset();
-		Pending->Meshes.GetKeys(UploadKeys);
-		UploadAt = 0;
 	}
 	if (Pending.IsValid())
 	{
@@ -149,65 +147,143 @@ void APlanetTerrainActor::Tick(float DeltaSeconds)
 	if (bFreezeLod && bHasCut)
 		Cam = AppliedFor;
 
-	TMap<FNodeKey, TPair<int32, uint32>> State;
-	State.Reserve(Built.Num());
+	FJobInput Input;
+	Input.Built.Reserve(Built.Num());
 	for (const TPair<FNodeKey, FBuilt>& Pair : Built)
-		State.Add(Pair.Key, TPair<int32, uint32>(Pair.Value.Mask, Pair.Value.EditVersion));
+		Input.Built.Add(Pair.Key, TPair<int32, uint32>(Pair.Value.Mask, Pair.Value.EditVersion));
+	Input.Parts = Parts;
+	Input.Groups.Reserve(Groups.Num());
+	for (const TPair<FNodeKey, FGroup>& Pair : Groups)
+		Input.Groups.Add(Pair.Key, Pair.Value.Members);
 	TSharedRef<FPlanetTerrain> T = Terrain.ToSharedRef();
 	TSharedRef<const FTerrainEdits> E = Edits;
-	Job = Async(EAsyncExecution::ThreadPool, [T, E, Cam, State = MoveTemp(State)]() mutable
+	Job = Async(EAsyncExecution::ThreadPool, [T, E, Cam, Input = MoveTemp(Input)]() mutable
 	{
-		return RunJob(T, E, Cam, MoveTemp(State));
+		return RunJob(T, E, Cam, MoveTemp(Input));
 	});
 }
 
 APlanetTerrainActor::FJobResult APlanetTerrainActor::RunJob(TSharedRef<FPlanetTerrain> Terrain, TSharedRef<const FTerrainEdits> Edits,
-	FVector3d Camera, TMap<FNodeKey, TPair<int32, uint32>> Built)
+	FVector3d Camera, FJobInput Input)
 {
 	FJobResult R;
 	R.Camera = Camera;
 	R.EditVersion = Edits->GetVersion();
 	double T0 = FPlatformTime::Seconds();
-	R.Cut = Terrain->Select(Camera, &Edits.Get());
-	TSet<FNodeKey> Set(R.Cut);
+	const TArray<FNodeKey> Selected = Terrain->Select(Camera, &Edits.Get());
+	// Transition masks see the whole selection, so leaving empty nodes out changes no mesh.
+	const TSet<FNodeKey> Set(Selected);
 	TArray<FNodeKey> Todo;
-	for (const FNodeKey& K : R.Cut)
+	R.Cut.Reserve(Selected.Num());
+	for (const FNodeKey& K : Selected)
 	{
-		const int32 Mask = Terrain->Octree.CoarserFaces(K, Set);
 		const uint32 Version = Edits->IsEmpty() ? 0 : Edits->VersionIn(Terrain->ReadBox(K));
+		// The height bounds are conservative: around the rough ground most selected nodes "may hold"
+		// surface and mesh to nothing. A node that did, with no edit in reach, stays out of the cut
+		// (it is neither meshed again nor kept resident) until an edit reaches it.
+		if (Version == 0 && Terrain->IsKnownEmpty(K))
+			continue;
+		R.Cut.Add(K);
+		const int32 Mask = Terrain->Octree.CoarserFaces(K, Set);
 		R.Masks.Add(K, Mask);
 		R.Versions.Add(K, Version);
-		const TPair<int32, uint32>* Had = Built.Find(K);
+		const TPair<int32, uint32>* Had = Input.Built.Find(K);
 		if (Had == nullptr || Had->Key != Mask || Had->Value != Version)
 			Todo.Add(K);
 	}
 	const double T1 = FPlatformTime::Seconds();
 	R.SelectMs = (T1 - T0) * 1000.0;
 
-	TArray<TSharedPtr<FNodeMeshData>> Meshes;
-	Meshes.SetNum(Todo.Num());
+	// Mesh what changed. Standalone nodes get their section's buffers filled here; grouped nodes
+	// keep their mesh for the group's section, built below.
+	TArray<FNodeResult> Out;
+	Out.SetNum(Todo.Num());
 	ParallelFor(Todo.Num(), [&](int32 I)
 	{
 		const FNodeKey& K = Todo[I];
 		FTransvoxelMesh Mesh;
 		Terrain->Mesh(K, R.Masks[K], &Edits.Get(), Mesh);
 		if (Mesh.IsEmpty())
-			return;
-		TSharedPtr<FNodeMeshData> Data = MakeShared<FNodeMeshData>();
-		const int32 Count = Mesh.Vertices.Num();
-		Data->Vertices.SetNumUninitialized(Count);
-		Data->Normals.SetNumUninitialized(Count);
-		for (int32 V = 0; V < Count; V++)
 		{
-			Data->Vertices[V] = FVector(Mesh.Vertices[V]) * UU;
-			Data->Normals[V] = FVector(Mesh.Normals[V]);
+			if (R.Versions[K] == 0) // no edit reaches it: empty for good
+				Terrain->RememberEmpty(K);
+			return;
 		}
-		Data->Colors = MoveTemp(Mesh.Colors);
-		Data->Triangles = MoveTemp(Mesh.Indices);
-		Meshes[I] = Data;
+		FTerrainMeshPartPtr Part = FTerrainMeshPart::FromMesh(MoveTemp(Mesh.Vertices), Mesh.Normals, MoveTemp(Mesh.Colors),
+			MoveTemp(Mesh.Indices), float(UU));
+		Out[I].Triangles = Part->NumTriangles();
+		if (IsGrouped(K))
+		{
+			Out[I].Part = MoveTemp(Part);
+			return;
+		}
+		const FTerrainMeshPart* P = Part.Get();
+		const FVector3f Zero = FVector3f::ZeroVector;
+		Out[I].Section = UTerrainSectionComponent::BuildRenderData(MakeArrayView(&P, 1), MakeArrayView(&Zero, 1));
 	});
 	for (int32 I = 0; I < Todo.Num(); I++)
-		R.Meshes.Add(Todo[I], Meshes[I]);
+		R.Nodes.Add(Todo[I], MoveTemp(Out[I]));
+
+	// Groups: rebuilt when a member was remeshed or the set of meshed members changed.
+	auto PartOf = [&R, &Input](const FNodeKey& K) -> const FTerrainMeshPart*
+	{
+		if (const FNodeResult* N = R.Nodes.Find(K))
+			return N->Part.Get();
+		const FTerrainMeshPartPtr* P = Input.Parts.Find(K);
+		return P != nullptr ? P->Get() : nullptr;
+	};
+	TMap<FNodeKey, TArray<FNodeKey>> NewGroups;
+	TSet<FNodeKey> Dirty;
+	for (const FNodeKey& K : R.Cut)
+	{
+		if (!IsGrouped(K))
+			continue;
+		const FNodeKey G = GroupOf(K);
+		const FNodeResult* N = R.Nodes.Find(K);
+		if (N != nullptr && N->Part.IsValid())
+			Dirty.Add(G);
+		if (PartOf(K) != nullptr)
+			NewGroups.FindOrAdd(G).Add(K);
+	}
+	for (TPair<FNodeKey, TArray<FNodeKey>>& Pair : NewGroups)
+	{
+		Pair.Value.Sort([](const FNodeKey& A, const FNodeKey& B)
+		{
+			return A.X != B.X ? A.X < B.X : A.Y != B.Y ? A.Y < B.Y : A.Z < B.Z;
+		});
+		const TArray<FNodeKey>* Old = Input.Groups.Find(Pair.Key);
+		if (Old == nullptr || *Old != Pair.Value)
+			Dirty.Add(Pair.Key);
+	}
+	for (const TPair<FNodeKey, TArray<FNodeKey>>& Pair : Input.Groups)
+		if (!NewGroups.Contains(Pair.Key))
+			Dirty.Add(Pair.Key);
+	const TArray<FNodeKey> DirtyGroups = Dirty.Array();
+	TArray<FGroupResult> GroupOut;
+	GroupOut.SetNum(DirtyGroups.Num());
+	ParallelFor(DirtyGroups.Num(), [&](int32 I)
+	{
+		const TArray<FNodeKey>* Members = NewGroups.Find(DirtyGroups[I]);
+		if (Members == nullptr)
+			return; // nothing meshed left: the group's section goes
+		const FVector3d Origin = Terrain->Octree.Min(DirtyGroups[I]);
+		TArray<const FTerrainMeshPart*> Ps;
+		TArray<FVector3f> Offsets;
+		Ps.Reserve(Members->Num());
+		Offsets.Reserve(Members->Num());
+		FGroupResult& G = GroupOut[I];
+		for (const FNodeKey& M : *Members)
+		{
+			const FTerrainMeshPart* P = PartOf(M);
+			Ps.Add(P);
+			Offsets.Add(FVector3f((Terrain->Octree.Min(M) - Origin) * UU));
+			G.Triangles += P->NumTriangles();
+		}
+		G.Members = *Members;
+		G.Section = UTerrainSectionComponent::BuildRenderData(Ps, Offsets);
+	});
+	for (int32 I = 0; I < DirtyGroups.Num(); I++)
+		R.Groups.Add(DirtyGroups[I], MoveTemp(GroupOut[I]));
 	R.MeshMs = (FPlatformTime::Seconds() - T1) * 1000.0;
 	return R;
 }
@@ -230,7 +306,35 @@ void APlanetTerrainActor::Apply(FJobResult& Result)
 		Built.Add(Pair.Key, B);
 	}
 	Staged.Reset();
+	for (TPair<FNodeKey, FGroup>& Pair : StagedGroups)
+	{
+		if (FGroup* Old = Groups.Find(Pair.Key))
+		{
+			Triangles -= Old->Triangles;
+			if (Old->Component != nullptr)
+				ReleaseComponent(Old->Component);
+			Groups.Remove(Pair.Key);
+		}
+		FGroup& G = Pair.Value;
+		if (G.Component != nullptr)
+		{
+			G.Component->SetVisibility(true);
+			Triangles += G.Triangles;
+			Groups.Add(Pair.Key, MoveTemp(G));
+		}
+	}
+	StagedGroups.Reset();
 	StagedComponents.Reset();
+
+	// Keep the meshes of remeshed grouped nodes for the next group rebuilds.
+	for (TPair<FNodeKey, FNodeResult>& Pair : Result.Nodes)
+		if (IsGrouped(Pair.Key))
+		{
+			if (Pair.Value.Part.IsValid())
+				Parts.Add(Pair.Key, MoveTemp(Pair.Value.Part));
+			else
+				Parts.Remove(Pair.Key);
+		}
 
 	// Nodes whose mask and edits did not change keep their mesh; record the version anyway.
 	for (const TPair<FNodeKey, uint32>& Pair : Result.Versions)
@@ -250,57 +354,114 @@ void APlanetTerrainActor::Apply(FJobResult& Result)
 			ReleaseComponent(B.Component);
 		}
 		Built.Remove(K);
+		Parts.Remove(K);
 	}
 	AppliedFor = Result.Camera;
 	SelectMs = Result.SelectMs;
 	MeshMs = Result.MeshMs;
-	MeshedNodes = Result.Meshes.Num();
+	MeshedNodes = Result.Nodes.Num();
 	bHasCut = true;
 	// The job compared against the snapshot it was given; a newer one triggers another job.
 	AppliedEditVersion = Result.EditVersion;
+	LogStats();
+}
+
+void APlanetTerrainActor::BeginStaging(FJobResult&& Result)
+{
+	Pending = MakeUnique<FJobResult>(MoveTemp(Result));
+	Pending->Nodes.GetKeys(UploadKeys);
+	Pending->Groups.GetKeys(GroupKeys);
+	UploadAt = 0;
+	GroupAt = 0;
+}
+
+UTerrainSectionComponent* APlanetTerrainActor::StageSection(const FNodeKey& Origin, FTerrainSectionDataPtr&& Section)
+{
+	UTerrainSectionComponent* C = AcquireComponent();
+	// Hidden while staged: no scene proxy yet, but the buffers start uploading now, so the swap
+	// only creates proxies (static draw path, cached draw commands) over ready buffers.
+	const FVector3d Min = Terrain->Octree.Min(Origin);
+	C->SetRelativeLocation(Min * UU);
+	C->SetSectionData(MoveTemp(Section));
+	C->SetCustomPrimitiveDataVector3(0, Stellar::WrapPosition(Min));
+	C->SetCustomPrimitiveDataFloat(3, float(FMath::Fmod(Min.Length() - RadiusMeters, 64.0)));
+	C->SetCustomPrimitiveDataVector3(4, FVector(Min.GetSafeNormal()));
+	C->SetMaterial(0, TerrainMaterial);
+	StagedComponents.Add(C);
+	return C;
 }
 
 void APlanetTerrainActor::StageUploads(bool bUnlimited)
 {
 	const double Deadline = FPlatformTime::Seconds() + 0.002;
 	int32 Uploaded = 0;
+	auto OutOfTime = [&]() { return !bUnlimited && (Uploaded >= 32 || FPlatformTime::Seconds() >= Deadline); };
 	while (Pending.IsValid() && UploadAt < UploadKeys.Num())
 	{
 		const FNodeKey K = UploadKeys[UploadAt++];
 		FBuilt B;
 		B.Mask = Pending->Masks[K];
 		B.EditVersion = Pending->Versions[K];
-		TSharedPtr<FNodeMeshData>& Mesh = Pending->Meshes[K];
-		if (Mesh.IsValid())
+		FNodeResult& N = Pending->Nodes[K];
+		if (N.Section.IsValid())
 		{
-			FNodeMeshData& Data = *Mesh;
-			UTerrainSectionComponent* C = AcquireComponent();
-			// Hidden while staged: no scene proxy yet, but the buffers start uploading now, so the
-			// swap only creates proxies (static draw path, cached draw commands) over ready buffers.
-			C->SetRelativeLocation(Terrain->Octree.Min(K) * UU);
-			B.Triangles = Data.Triangles.Num() / 3;
-			C->SetSectionData(UTerrainSectionComponent::BuildRenderData(MoveTemp(Data.Vertices), MoveTemp(Data.Normals), MoveTemp(Data.Colors),
-				MoveTemp(Data.Triangles)));
-			C->SetCustomPrimitiveDataVector3(0, Stellar::WrapPosition(Terrain->Octree.Min(K)));
-   const FVector3d NodeMin=Terrain->Octree.Min(K);
-   C->SetCustomPrimitiveDataFloat(3,float(FMath::Fmod(NodeMin.Length()-RadiusMeters,64.0)));
-   C->SetCustomPrimitiveDataVector3(4,FVector(NodeMin.GetSafeNormal()));
-			C->SetMaterial(0, TerrainMaterial);
-			B.Component = C;
-			StagedComponents.Add(C);
-			Mesh.Reset(); // release worker buffers as soon as the component owns its copy
+			B.Triangles = N.Triangles;
+			B.Component = StageSection(K, MoveTemp(N.Section));
+			++Uploaded;
 		}
 		Staged.Add(K, B);
-		++Uploaded;
-		if (!bUnlimited && (Uploaded >= 32 || FPlatformTime::Seconds() >= Deadline))
+		if (OutOfTime())
 			return;
 	}
-	if (Pending.IsValid() && UploadAt == UploadKeys.Num())
+	while (Pending.IsValid() && GroupAt < GroupKeys.Num())
+	{
+		const FNodeKey G = GroupKeys[GroupAt++];
+		FGroupResult& R = Pending->Groups[G];
+		FGroup Group;
+		if (R.Section.IsValid())
+		{
+			Group.Triangles = R.Triangles;
+			Group.Members = MoveTemp(R.Members);
+			Group.Component = StageSection(G, MoveTemp(R.Section));
+			++Uploaded;
+		}
+		StagedGroups.Add(G, MoveTemp(Group));
+		if (OutOfTime())
+			return;
+	}
+	if (Pending.IsValid())
 	{
 		Apply(*Pending);
 		Pending.Reset();
 		UploadKeys.Reset();
+		GroupKeys.Reset();
 	}
+}
+
+int32 APlanetTerrainActor::NumSections() const
+{
+	int32 N = Groups.Num();
+	for (const TPair<FNodeKey, FBuilt>& Pair : Built)
+		N += Pair.Value.Component != nullptr ? 1 : 0;
+	return N;
+}
+
+SIZE_T APlanetTerrainActor::KeptMeshBytes() const
+{
+	SIZE_T Bytes = Parts.GetAllocatedSize();
+	for (const TPair<FNodeKey, FTerrainMeshPartPtr>& Pair : Parts)
+		Bytes += sizeof(FTerrainMeshPart) + Pair.Value->GetAllocatedSize();
+	return Bytes;
+}
+
+void APlanetTerrainActor::LogStats()
+{
+	const double Now = FPlatformTime::Seconds();
+	if (Now - LastStatsLog < 10.0)
+		return;
+	LastStatsLog = Now;
+	UE_LOG(LogStellar, Log, TEXT("Terrain cut: %d nodes, %d sections (%d merged groups), %.2f M triangles, %.1f MB kept meshes, %d known empty nodes"),
+		NumNodes(), NumSections(), NumGroups(), Triangles / 1e6, KeptMeshBytes() / 1048576.0, Terrain->KnownEmptyNodes());
 }
 
 void APlanetTerrainActor::DrainReleased()
@@ -357,10 +518,8 @@ void APlanetTerrainActor::WaitForJobs()
 	FlushEdits();
 	if (Job.IsValid())
 	{
-		Pending = MakeUnique<FJobResult>(Job.Get());
+		BeginStaging(Job.Consume());
 		Job.Reset();
-		Pending->Meshes.GetKeys(UploadKeys);
-		UploadAt = 0;
 	}
 	if (Pending.IsValid())
 		StageUploads(true);

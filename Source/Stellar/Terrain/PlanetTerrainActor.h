@@ -4,19 +4,10 @@
 #include "GameFramework/Actor.h"
 #include "Async/Future.h"
 #include "Terrain/PlanetTerrain.h"
+#include "Terrain/TerrainSectionComponent.h"
 #include "PlanetTerrainActor.generated.h"
 
-class UTerrainSectionComponent;
 class UMaterialInterface;
-
-/** One meshed node, ready for upload: Unreal units (cm), node-local. Built off the game thread. */
-struct FNodeMeshData
-{
-	TArray<FVector> Vertices;
-	TArray<FVector> Normals;
-	TArray<FColor> Colors;
-	TArray<int32> Triangles;
-};
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnTerrainEdited, const FEditResult&);
 
@@ -34,6 +25,12 @@ DECLARE_MULTICAST_DELEGATE_OneParam(FOnTerrainEdited, const FEditResult&);
  * thread stages uploads under a frame budget, then switches section visibility for the whole cut
  * in one frame (no holes while it updates). Edits run off the game
  * thread too, one at a time; a finished edit triggers a remesh of the nodes it reached.
+ *
+ * Sections: nodes finer than GroupMinLevel get a section (component) each. Coarser nodes, which
+ * make up most of the cut but change rarely, are drawn merged: the meshed nodes of a level under
+ * one ancestor GroupLevels up share one section (one proxy, draw and ray tracing instance per
+ * pass instead of up to 64), rebuilt on a worker from the kept node meshes when any of them
+ * changes. Nodes that meshed to nothing, with no edit in reach, leave the cut for good.
  */
 UCLASS()
 class STELLAR_API APlanetTerrainActor : public AActor
@@ -104,7 +101,13 @@ public:
 	bool HasTerrain() const { return bHasCut; }
 
 	// ---- diagnostics ----
+	/** Nodes in the cut (meshed ones, and empty ones an edit reaches). */
 	int32 NumNodes() const { return Built.Num(); }
+	/** Sections drawn: one per standalone node with triangles, one per merged group. */
+	int32 NumSections() const;
+	int32 NumGroups() const { return Groups.Num(); }
+	/** CPU memory of the node meshes kept to rebuild merged groups. */
+	SIZE_T KeptMeshBytes() const;
 	int32 NumResidentComponents() const { return GetComponents().Num(); }
 	int32 NumPooledComponents() const { return Pool.Num() + Released.Num(); }
 	int64 NumTriangles() const { return Triangles; }
@@ -119,13 +122,56 @@ public:
 	virtual bool ShouldTickIfViewportsOnly() const override { return true; }
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
+	/** Nodes at least this coarse are drawn merged (64 m nodes and up, 128 m away and farther). */
+	static constexpr int32 GroupMinLevel = 3;
+	/** A merged section holds a level's nodes under one ancestor this many levels up (up to 8^2 nodes). */
+	static constexpr int32 GroupLevels = 2;
+	static bool IsGrouped(const FNodeKey& K) { return K.Level >= GroupMinLevel; }
+	static FNodeKey GroupOf(const FNodeKey& K)
+	{
+		return FNodeKey(K.Level + GroupLevels, K.X >> GroupLevels, K.Y >> GroupLevels, K.Z >> GroupLevels);
+	}
+
 private:
 	struct FBuilt
 	{
 		int32 Mask = 0;
 		uint32 EditVersion = 0;
+		/** Standalone nodes only: their section and its triangles (a group counts its own). */
 		UTerrainSectionComponent* Component = nullptr;
 		int32 Triangles = 0;
+	};
+
+	/** A merged section: the meshed nodes of one group (sorted keys). */
+	struct FGroup
+	{
+		UTerrainSectionComponent* Component = nullptr;
+		int32 Triangles = 0;
+		TArray<FNodeKey> Members;
+	};
+
+	/** A remeshed node: a standalone node's section, or a grouped node's mesh (both null when empty). */
+	struct FNodeResult
+	{
+		FTerrainSectionDataPtr Section;
+		FTerrainMeshPartPtr Part;
+		int32 Triangles = 0;
+	};
+
+	/** A group whose section changed; no section when none of its nodes has triangles any more. */
+	struct FGroupResult
+	{
+		FTerrainSectionDataPtr Section;
+		TArray<FNodeKey> Members;
+		int32 Triangles = 0;
+	};
+
+	/** What a job compares against: the built nodes' masks and versions, the kept meshes and the groups. */
+	struct FJobInput
+	{
+		TMap<FNodeKey, TPair<int32, uint32>> Built;
+		TMap<FNodeKey, FTerrainMeshPartPtr> Parts;
+		TMap<FNodeKey, TArray<FNodeKey>> Groups;
 	};
 
 	struct FJobResult
@@ -135,7 +181,8 @@ private:
 		TArray<FNodeKey> Cut;
 		TMap<FNodeKey, int32> Masks;
 		TMap<FNodeKey, uint32> Versions;
-		TMap<FNodeKey, TSharedPtr<FNodeMeshData>> Meshes;
+		TMap<FNodeKey, FNodeResult> Nodes;
+		TMap<FNodeKey, FGroupResult> Groups;
 		double SelectMs = 0, MeshMs = 0;
 	};
 
@@ -145,10 +192,13 @@ private:
 		FEditResult Result;
 	};
 
-	static FJobResult RunJob(TSharedRef<FPlanetTerrain> Terrain, TSharedRef<const FTerrainEdits> Edits, FVector3d Camera,
-		TMap<FNodeKey, TPair<int32, uint32>> Built);
+	static FJobResult RunJob(TSharedRef<FPlanetTerrain> Terrain, TSharedRef<const FTerrainEdits> Edits, FVector3d Camera, FJobInput Input);
 	void Apply(FJobResult& Result);
+	void BeginStaging(FJobResult&& Result);
 	void StageUploads(bool bUnlimited = false);
+	/** A staged section at the node or group Origin, hidden until the cut is shown. */
+	UTerrainSectionComponent* StageSection(const FNodeKey& Origin, FTerrainSectionDataPtr&& Section);
+	void LogStats();
 	void DrainReleased();
 	UTerrainSectionComponent* AcquireComponent();
 	void ReleaseComponent(UTerrainSectionComponent* Component);
@@ -170,9 +220,16 @@ private:
 	TArray<TObjectPtr<UTerrainSectionComponent>> Released;
 	TMap<FNodeKey, FBuilt> Built;
 	TMap<FNodeKey, FBuilt> Staged;
+	TMap<FNodeKey, FGroup> Groups;
+	TMap<FNodeKey, FGroup> StagedGroups;
+	/** The meshes of grouped nodes in the cut, kept to rebuild their group when a neighbour changes. */
+	TMap<FNodeKey, FTerrainMeshPartPtr> Parts;
 	TUniquePtr<FJobResult> Pending;
 	TArray<FNodeKey> UploadKeys;
 	int32 UploadAt = 0;
+	TArray<FNodeKey> GroupKeys;
+	int32 GroupAt = 0;
+	double LastStatsLog = 0;
 	TFuture<FJobResult> Job;
 	TFuture<FEditJobResult> EditJob;
 	TFunction<void(const FEditResult&)> EditDone;
