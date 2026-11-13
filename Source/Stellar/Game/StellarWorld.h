@@ -16,6 +16,7 @@ class USkyAtmosphereComponent;
 class USkyLightComponent;
 class UMaterialInterface;
 class UStaticMesh;
+class UStellarAmbience;
 
 /**
  * The home planet and its sky: spawns the terrain, chooses the start site, lights it and places
@@ -145,6 +146,10 @@ class STELLAR_API AStellarWorld : public AActor
 	/** Low dust haze over the site region (see UpdateHaze for why it is regional). */
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UExponentialHeightFogComponent> Haze;
+
+	/** Wind and machine drones (Game/Ambience). */
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UStellarAmbience> Ambience;
 
 	UPROPERTY(Transient)
 	TObjectPtr<AStructuresActor> Structures;

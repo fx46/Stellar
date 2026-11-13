@@ -5,6 +5,7 @@
 #include "Game/Structures.h"
 #include "Game/StandIns.h"
 #include "Game/Plumes.h"
+#include "Game/Ambience.h"
 #include "Components/PostProcessComponent.h"
 #include "Components/ExponentialHeightFogComponent.h"
 #include "Camera/PlayerCameraManager.h"
@@ -62,6 +63,7 @@ AStellarWorld::AStellarWorld()
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	Root->SetMobility(EComponentMobility::Movable);
 	RootComponent = Root;
+	Ambience = CreateDefaultSubobject<UStellarAmbience>(TEXT("Ambience"));
 
 	// Light from the black hole's accretion disk: warm, low, shadow casting - the scene's main
 	// light, as in the Godot game (a star versus black hole setting is still open).
@@ -410,8 +412,11 @@ void AStellarWorld::PlaceStandIns()
 	};
 	Make(7, 1.6, 0, 0.05, &StandIns::Person);
 	Make(12, -2.4, 15, 0.05, &StandIns::Rover);
-	AddDust(Make(140, 38, -25, 0.3, &StandIns::DrillCrawler), 1.0);
-	AddDust(Make(330, -150, 35, 0.6, &StandIns::WalkingFactory), 2.0);
+	USceneComponent* Crawler = Make(140, 38, -25, 0.3, &StandIns::DrillCrawler);
+	USceneComponent* Walker = Make(330, -150, 35, 0.6, &StandIns::WalkingFactory);
+	AddDust(Crawler, 1.0);
+	AddDust(Walker, 2.0);
+	Ambience->Setup(Walker, Crawler);
 	// The megastructure needs ground flat across 1.6 km, or it stands half buried in a dune: the
 	// flattest footprint within a few kilometres of 2.6 km out, front-left of the view.
 	double BestF = 2600, BestS = -900, BestScore = TNumericLimits<double>::Max();
@@ -503,6 +508,8 @@ void AStellarWorld::UpdateHaze()
 	const double Depth = (R + Ground) - Cam.Length();
 	// Full haze within 6 km of the site and below 1.5 km; gone by 20 km away or 6 km up.
 	const float Open = float(1.0 - FMath::SmoothStep(2.0, 8.0, Depth));
+	// The wind follows the same test: full in the open, a muffled draught underground.
+	Ambience->SetListener(Open, Altitude);
 	const float W = float((1.0 - FMath::SmoothStep(6000.0, 20000.0, FromSite)) * (1.0 - FMath::SmoothStep(1500.0, 6000.0, Altitude))) * Open;
 	auto Changed = [](float New, float Old) { return FMath::Abs(New - Old) >= 0.01f || (New == 0.f && Old != 0.f) || (New == 1.f && Old != 1.f); };
 	if (Changed(W, HazeWeight))

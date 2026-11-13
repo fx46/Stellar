@@ -69,8 +69,11 @@ no sound.
   fog.
 - [ ] **Nothing moves.** Scale on the board comes from convoys, walkers and aircraft. Even a looped
   rover convoy and blinking megastructure lights would help.
-- [ ] **No audio.** No sound code exists. Machine drones, wind and distance attenuation sell scale
-  cheaply.
+- [x] **No audio.** Done 2026-11-13: procedural loops from `Scripts/build_audio.py` (`Game/Ambience`).
+  The wind is louder up high and muffled underground. The walking factory and the drill crawler
+  drone out past a kilometre, and air absorption leaves only a low rumble far off. A refinery hums
+  while it works. `stellar.Volume` sets the level. Not done: hauler motors, footsteps, jetpack,
+  occlusion behind terrain.
 - [ ] **HUD.** Debug canvas text in the engine's small font. Move to UMG with a retro-futurist style;
   give the planning view glowing link and port overlays. The planning inspect text overlaps the
   pockets panel at the top right.

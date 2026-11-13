@@ -3,6 +3,8 @@
 #include "Game/StellarWorld.h"
 #include "Game/Factory.h"
 #include "Game/Construction.h"
+#include "Game/Ambience.h"
+#include "Components/AudioComponent.h"
 #include "Terrain/PlanetTerrainActor.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
@@ -826,6 +828,7 @@ void AStructuresActor::Tick(float DeltaSeconds)
 		FactoryClock -= Step;
 	}
 	UpdateStatusLamps();
+	UpdateMachineHums();
 	UpdateHaulerVisuals();
 	// Road beds go to the terrain one edit at a time, whenever it is free.
 	if (PendingGrades.Num() > 0 && Terrain != nullptr && Terrain->IsInitialized() && !Terrain->IsEditPending() &&
@@ -848,6 +851,58 @@ void AStructuresActor::UpdateStatusLamps()
 								: N->Status == EMachineStatus::Disconnected ? LampDisconnected.Get()
 																			: LampStarved.Get();
 		Pair.Value->SetMaterial(0, M);
+	}
+}
+
+void AStructuresActor::UpdateMachineHums()
+{
+	// Audio, kept apart from the visuals: a hum at each refinery's status light, playing only
+	// while the machine works. Hums of removed machines go with their lights.
+	if (!UStellarAmbience::CanPlay(GetWorld()))
+		return;
+	for (auto It = MachineHums.CreateIterator(); It; ++It)
+		// Gone, or its light was replaced (a rebuild, a load): it is made again below.
+		if (const TObjectPtr<UStaticMeshComponent>* Light = StatusLamps.Find(It.Key());
+			Light == nullptr || It.Value() == nullptr || It.Value()->GetAttachParent() != Light->Get())
+		{
+			if (It.Value())
+				It.Value()->DestroyComponent();
+			HumsOn.Remove(It.Key());
+			It.RemoveCurrent();
+		}
+	for (const TPair<uint32, TObjectPtr<UStaticMeshComponent>>& Pair : StatusLamps)
+	{
+		const FStructure* S = Set.Find(Pair.Key);
+		const FFactoryNode* N = Factory->Find(Pair.Key);
+		if (S == nullptr || N == nullptr || Pair.Value == nullptr || S->Type != EStructureType::Refinery)
+			continue;
+		const bool bWorking = N->Status == EMachineStatus::Working;
+		TObjectPtr<UAudioComponent>* Hum = MachineHums.Find(Pair.Key);
+		if (Hum == nullptr)
+		{
+			if (!bWorking)
+				continue;
+			UAudioComponent* A = UStellarAmbience::MakeLoop(this, Pair.Value, TEXT("SW_Refinery"), UStellarAmbience::SmallMachine(), 0.7f, false);
+			if (A == nullptr)
+				continue;
+			// The lamp is a scaled cube: keep the hum at its spot without inheriting the scale.
+			A->SetUsingAbsoluteScale(true);
+			Hum = &MachineHums.Add(Pair.Key, A);
+		}
+		if (bWorking == HumsOn.Contains(Pair.Key))
+			continue;
+		if (bWorking)
+		{
+			(*Hum)->FadeIn(0.5f, 1.f, FMath::FRandRange(0.f, 3.5f));
+			HumsOn.Add(Pair.Key);
+			UE_LOG(LogStellar, Log, TEXT("Ambience: refinery %u hum on"), Pair.Key);
+		}
+		else
+		{
+			(*Hum)->FadeOut(1.0f, 0.f);
+			HumsOn.Remove(Pair.Key);
+			UE_LOG(LogStellar, Log, TEXT("Ambience: refinery %u hum off"), Pair.Key);
+		}
 	}
 }
 

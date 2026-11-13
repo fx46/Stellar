@@ -13,6 +13,7 @@ class UMaterialInterface;
 class UStaticMesh;
 class UStaticMeshComponent;
 class UInstancedStaticMeshComponent;
+class UAudioComponent;
 class FFactory;
 
 /** What can be built (milestone 0b: test structures for the placement flow and the art kit). */
@@ -260,6 +261,8 @@ private:
 	FTransform Frame(const FVector3d& Position, const FVector3d& Up, const FVector3d& Forward) const;
 
 	void UpdateStatusLamps();
+	/** Audio: a refinery hums while it works (Game/Ambience). */
+	void UpdateMachineHums();
 	/** A structure as components (placement previews and the selection outline, which are few and
 	 * need their own visibility, scale and translucent material). Override replaces every material. */
 	USceneComponent* Build(EStructureType Type, UMaterialInterface* Override);
@@ -326,6 +329,10 @@ private:
 	UPROPERTY(Transient)
 	TMap<uint32, TObjectPtr<UStaticMeshComponent>> StatusLamps;
 	TMap<uint32, uint8> ShownStatus;
+	/** Each refinery's working hum (only with sound on). */
+	UPROPERTY(Transient)
+	TMap<uint32, TObjectPtr<UAudioComponent>> MachineHums;
+	TSet<uint32> HumsOn;
 
 	FStructureSet Set;
 	FRoadSet Roads;
