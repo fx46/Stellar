@@ -329,5 +329,13 @@ memory levels off (+24 MB in the last lap), process memory about 3.3 GB at the l
 not comparable: other sessions' builds and a game ran during it. One-lap trials of the base and this
 build, alternating under the same load, streamed in faster with this build at every stop (25 km 4.8
 vs 6.5 s, 120 km 2.9 vs 3.3 s, 400 km 5.3 vs 6.3 s, far side 8.7 vs 11.4 s; means of two runs each):
-empty nodes are no longer meshed again, and the game thread no longer converts vertices. A clean
-eight-lap trial for frame times is still owed.
+empty nodes are no longer meshed again, and the game thread no longer converts vertices.
+
+Clean eight-lap trial of the combined build (5d4dd00: these sections plus ambient audio and the
+milestone 2 lanes; ray tracing on, `-nosound`, quiet machine apart from two idle Minecraft servers
+using about 0.4 of a core): every check passes. Whole trial p50 / p95 / p99 4.48 / 6.18 / 7.65 ms
+(784e0db: 4.41 / 6.15 / 7.68, equal within session drift), worst per-stop p95 6.0 ms, resident terrain
+at most 1,503 nodes / 3.31 M triangles, memory levels off (+6 MB in the last lap). Process memory
+at the last lap is about 3.5 GB, so the 3.3 GB of the loaded run above was not confirmed: the kept
+node meshes (about 47 MB) and the smaller cut roughly cancel. First-visit streaming: 25 km 4.25 s,
+120 km 2.41 s, 400 km 4.27 s, far side 7.33 s.
