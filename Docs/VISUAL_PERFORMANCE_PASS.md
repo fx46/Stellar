@@ -236,7 +236,7 @@ dynamic fallback. Ray tracing stays per frame but uses the proxy's uniform buffe
 allocated per section per frame as the procedural mesh did.
 
 Quick A/B, base bc82c6c against the static path, ray tracing on, before any other GPU load (runs
-A2, A3 against B2, B3; A1 overlapped a build and is excluded), median ms:
+A2, A3 against B2, B3; A1 overlapped a build and is excluded), mean of the two runs' p50, ms:
 
 | phase | base frame / render / RHI | static path frame / render / RHI |
 |---|---|---|
