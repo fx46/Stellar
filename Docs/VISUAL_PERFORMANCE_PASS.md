@@ -213,3 +213,42 @@ Current build against 160c191, ray tracing on (median of three runs, ms):
 | far | 4.41 / 1.25 / 4.38 / 2.20 / 3.05 | 4.40 / 1.32 / 4.39 / 2.20 / 3.06 |
 
 The frame is render-thread bound: render thread time tracks the wall frame in every phase.
+
+## Terrain sections on the static mesh path, 2026-11-12
+
+Profile (Insights trace of a `-quickbench` run, timers exported with
+`UnrealInsights -OpenTraceFile=... -ExecOnAnalysisCompleteCmd="TimingInsights.ExportTimerStatistics ..."`):
+the render thread spends about 4.0 ms a frame in scene rendering, the frame's bound. With ~1,100
+terrain sections as `UProceduralMeshComponent`s (dynamic relevance), per frame across threads:
+generating dynamic mesh draw commands 0.76 ms, per-primitive dynamic work 0.61 ms, shadow
+`GatherDynamicMeshElements` 0.41 ms (render thread), dynamic ray tracing instance gathering
+0.38 ms, dynamic GPUScene uploads 0.27 ms. The rest of the render thread is Lumen (screen probe
+gather ~1.0 ms, scene update ~0.5 ms), primitive updates ~0.6 ms, view visibility ~0.5 ms and post
+processing ~0.4 ms.
+
+`UTerrainSectionComponent` replaces the procedural mesh components. A section's vertex/index
+buffers and vertex factory live in shared render data built while the cut is staged; its proxy
+has static relevance, so its mesh draw commands (main, depth, shadow passes) are cached when it
+enters the scene instead of rebuilt every frame. A hidden primitive gets no proxy, so staged
+sections stay hidden while their buffers upload and the swap only creates proxies over ready
+buffers; the whole cut still switches in one frame (no holes). Wireframe and rich views use a
+dynamic fallback. Ray tracing stays per frame but uses the proxy's uniform buffer, not one
+allocated per section per frame as the procedural mesh did.
+
+Quick A/B, base bc82c6c against the static path, ray tracing on, before any other GPU load (runs
+A2, A3 against B2, B3; A1 overlapped a build and is excluded), mean of the two runs' p50, ms:
+
+| phase | base frame / render / RHI | static path frame / render / RHI |
+|---|---|---|
+| site | 4.89 / 4.87 / 2.31 | 4.66 / 4.64 / 2.07 |
+| travel | 5.26 / 5.26 / 2.14 | 4.89 / 4.82 / 2.02 |
+| far | 4.52 / 4.50 / 2.28 | 4.36 / 4.35 / 2.08 |
+
+About 0.2-0.4 ms off the render thread (4-7 %) and 0.1-0.25 ms off the RHI thread.
+
+Tried and reverted: caching the terrain's ray tracing instances (static relevance in ray tracing,
+a one-LOD geometry group per section). The cavern's sky light leak came back, so the sections were
+missing from the ray tracing scene; static instance caching probably expects primitives that never
+move, and pooled sections are repositioned. Registering the groups also raised an on-screen
+warning that always-resident ray tracing geometry exceeds 20 % of its 400 MiB budget (~130 MiB).
+

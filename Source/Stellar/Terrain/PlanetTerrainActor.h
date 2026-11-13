@@ -6,7 +6,7 @@
 #include "Terrain/PlanetTerrain.h"
 #include "PlanetTerrainActor.generated.h"
 
-class UProceduralMeshComponent;
+class UTerrainSectionComponent;
 class UMaterialInterface;
 
 /** One meshed node, ready for upload: Unreal units (cm), node-local. Built off the game thread. */
@@ -124,7 +124,7 @@ private:
 	{
 		int32 Mask = 0;
 		uint32 EditVersion = 0;
-		UProceduralMeshComponent* Component = nullptr;
+		UTerrainSectionComponent* Component = nullptr;
 		int32 Triangles = 0;
 	};
 
@@ -150,8 +150,8 @@ private:
 	void Apply(FJobResult& Result);
 	void StageUploads(bool bUnlimited = false);
 	void DrainReleased();
-	UProceduralMeshComponent* AcquireComponent();
-	void ReleaseComponent(UProceduralMeshComponent* Component);
+	UTerrainSectionComponent* AcquireComponent();
+	void ReleaseComponent(UTerrainSectionComponent* Component);
 	bool CameraPlanet(FVector3d& Out) const;
 	void WaitForJobs();
 
@@ -159,15 +159,15 @@ private:
 	TObjectPtr<USceneComponent> Root;
 
 	UPROPERTY(Transient)
-	TArray<TObjectPtr<UProceduralMeshComponent>> Pool;
+	TArray<TObjectPtr<UTerrainSectionComponent>> Pool;
 
 	TSharedPtr<FPlanetTerrain> Terrain;
 	TSharedRef<const FTerrainEdits> Edits = MakeShared<FTerrainEdits>(0.25);
 
 	UPROPERTY(Transient)
-	TArray<TObjectPtr<UProceduralMeshComponent>> StagedComponents;
+	TArray<TObjectPtr<UTerrainSectionComponent>> StagedComponents;
 	UPROPERTY(Transient)
-	TArray<TObjectPtr<UProceduralMeshComponent>> Released;
+	TArray<TObjectPtr<UTerrainSectionComponent>> Released;
 	TMap<FNodeKey, FBuilt> Built;
 	TMap<FNodeKey, FBuilt> Staged;
 	TUniquePtr<FJobResult> Pending;

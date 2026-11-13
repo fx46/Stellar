@@ -1,6 +1,6 @@
 #include "Terrain/PlanetTerrainActor.h"
 #include "Stellar.h"
-#include "ProceduralMeshComponent.h"
+#include "Terrain/TerrainSectionComponent.h"
 #include "Async/Async.h"
 #include "Async/ParallelFor.h"
 #include "Camera/PlayerCameraManager.h"
@@ -225,7 +225,7 @@ void APlanetTerrainActor::Apply(FJobResult& Result)
 		}
 		FBuilt& B = Pair.Value;
 		if (B.Component != nullptr)
-			B.Component->SetMeshSectionVisible(0, true);
+			B.Component->SetVisibility(true); // adds the proxy over buffers uploaded while staging
 		Triangles += B.Triangles;
 		Built.Add(Pair.Key, B);
 	}
@@ -274,20 +274,19 @@ void APlanetTerrainActor::StageUploads(bool bUnlimited)
 		if (Mesh.IsValid())
 		{
 			FNodeMeshData& Data = *Mesh;
-			UProceduralMeshComponent* C = AcquireComponent();
-			C->SetVisibility(true);
+			UTerrainSectionComponent* C = AcquireComponent();
+			// Hidden while staged: no scene proxy yet, but the buffers start uploading now, so the
+			// swap only creates proxies (static draw path, cached draw commands) over ready buffers.
 			C->SetRelativeLocation(Terrain->Octree.Min(K) * UU);
-			C->CreateMeshSection(0, Data.Vertices, Data.Triangles, Data.Normals, TArray<FVector2D>(), Data.Colors, TArray<FProcMeshTangent>(), false);
-			// Keep the primitive registered/visible so resources are uploaded during staging.
-			// Section visibility switches the cut without rebuilding thousands of render proxies.
-			C->SetMeshSectionVisible(0, false);
+			B.Triangles = Data.Triangles.Num() / 3;
+			C->SetSectionData(UTerrainSectionComponent::BuildRenderData(MoveTemp(Data.Vertices), MoveTemp(Data.Normals), MoveTemp(Data.Colors),
+				MoveTemp(Data.Triangles)));
 			C->SetCustomPrimitiveDataVector3(0, Stellar::WrapPosition(Terrain->Octree.Min(K)));
    const FVector3d NodeMin=Terrain->Octree.Min(K);
    C->SetCustomPrimitiveDataFloat(3,float(FMath::Fmod(NodeMin.Length()-RadiusMeters,64.0)));
    C->SetCustomPrimitiveDataVector3(4,FVector(NodeMin.GetSafeNormal()));
 			C->SetMaterial(0, TerrainMaterial);
 			B.Component = C;
-			B.Triangles = Data.Triangles.Num() / 3;
 			StagedComponents.Add(C);
 			Mesh.Reset(); // release worker buffers as soon as the component owns its copy
 		}
@@ -309,33 +308,33 @@ void APlanetTerrainActor::DrainReleased()
 	const double Deadline = FPlatformTime::Seconds() + 0.001;
 	while (Released.Num() > 0)
 	{
-		UProceduralMeshComponent* C = Released.Pop();
-		C->ClearAllMeshSections();
+		UTerrainSectionComponent* C = Released.Pop();
+		C->SetSectionData(nullptr); // the buffers are released on the render thread
 		Pool.Add(C);
 		if (FPlatformTime::Seconds() >= Deadline)
 			break;
 	}
 }
 
-UProceduralMeshComponent* APlanetTerrainActor::AcquireComponent()
+UTerrainSectionComponent* APlanetTerrainActor::AcquireComponent()
 {
 	if (Pool.Num() > 0)
 		return Pool.Pop();
 	if (Released.Num() > 0)
 		return Released.Pop();
-	UProceduralMeshComponent* C = NewObject<UProceduralMeshComponent>(this, NAME_None, RF_Transient);
+	UTerrainSectionComponent* C = NewObject<UTerrainSectionComponent>(this, NAME_None, RF_Transient);
 	C->SetupAttachment(Root);
 	C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	C->SetCollisionResponseToAllChannels(ECR_Ignore);
-	C->bUseAsyncCooking = true;
 	C->SetCastShadow(true);
+	C->SetVisibility(false); // registered without a proxy until its cut is shown
 	C->RegisterComponent();
 	return C;
 }
 
-void APlanetTerrainActor::ReleaseComponent(UProceduralMeshComponent* Component)
+void APlanetTerrainActor::ReleaseComponent(UTerrainSectionComponent* Component)
 {
-	Component->SetMeshSectionVisible(0, false);
+	Component->SetVisibility(false);
 	Released.Add(Component);
 }
 

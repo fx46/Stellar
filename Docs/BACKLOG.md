@@ -57,7 +57,8 @@ no sound.
   that range (a lower split factor, or shadow-only detail) or a softer sun penumbra.
 - [ ] **VSM non-Nanite marking queue overflow.** With a low sun every terrain section spans many shadow
   pages; the queue overflows into serial marking. Measured 2026-11-12 as no visible cost, and the
-  screen message is off (still logged). The cause goes with the terrain draw-count work.
+  screen message is off (still logged). Terrain shadows now come from cached static draw commands,
+  but the section count (the cause) is unchanged: merging far nodes is the lever.
 - [x] **Red speckle around the refinery chain.** Fixed 2026-11-11: a probe showed the yard floor there
   cut 0.7-1.4 m deep, through the regolith boundary and the thin iron sheets; rock colour now fades in
   over 0.7-2 m of depth.
@@ -86,9 +87,15 @@ no sound.
 
 ## Engine use
 
-- [ ] **Terrain on `UProceduralMeshComponent`.** Uploads copy on the game thread, pass no tangents,
-  and get no distance fields or Nanite. Evaluate a custom component with its own vertex factory and
-  render-thread upload.
+- [x] **Terrain on `UProceduralMeshComponent`.** Done 2026-11-12: `UTerrainSectionComponent` draws each
+  section through the static mesh path (draw commands cached when the section enters the scene);
+  -0.2 to -0.4 ms render thread in the quick A/B. Still open: cached (static) ray tracing instances
+  - tried, but the terrain then went missing from the ray tracing scene (the cavern sky leak came
+  back), probably because pooled sections move; tangents are derived, no distance fields or Nanite.
+- [ ] **Cached ray tracing instances for terrain.** Ray tracing still gathers every visible section
+  every frame (~0.4 ms on task threads). Caching needs sections that never move once shown (no pooled
+  repositioning) and a ray tracing geometry group per section; check the always-resident budget
+  warning that registering groups raised (about 130 MiB of 400).
 - [x] **Hardware ray-traced Lumen as default.** Done 2026-11-12: +0.1-0.35 ms GPU, fixes the cavern
   light leak, software fallback works (`-noraytracing`). The memory gate failure was one allocator step,
   not ray tracing growth: acceleration structures are identical lap after lap over 12 laps
