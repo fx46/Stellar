@@ -830,6 +830,7 @@ void AStructuresActor::Tick(float DeltaSeconds)
 	UpdateStatusLamps();
 	UpdateMachineHums();
 	UpdateHaulerVisuals();
+	UpdateJunctionVisuals();
 	// Road beds go to the terrain one edit at a time, whenever it is free.
 	if (PendingGrades.Num() > 0 && Terrain != nullptr && Terrain->IsInitialized() && !Terrain->IsEditPending() &&
 		Terrain->RequestEdit(PendingGrades[0], nullptr))
@@ -1209,6 +1210,46 @@ void AStructuresActor::RemoveRoadVisuals(uint32 Id)
 		for (const FBoxInstance& I : *Mine)
 			I.Batch->RemoveInstanceById(I.Id);
 		RoadVisuals.Remove(Id);
+	}
+}
+
+void AStructuresActor::UpdateJunctionVisuals()
+{
+	if (JunctionRevision == Roads.GetRevision() || Cube == nullptr)
+		return;
+	JunctionRevision = Roads.GetRevision();
+	for (const FBoxInstance& I : JunctionVisuals)
+		I.Batch->RemoveInstanceById(I.Id);
+	JunctionVisuals.Reset();
+	FLaneGraph Graph;
+	Graph.Build(Roads);
+	for (int32 N = 0; N < Graph.Nodes().Num(); N++)
+	{
+		const FLaneNode& Node = Graph.Nodes()[N];
+		if (!Node.IsJunction())
+			continue;
+		// A pad filling the corners between the arms (its top just under the road slabs'), and a
+		// stop line across each lane entering it.
+		const FVector3d Up = Node.Position.GetSafeNormal();
+		FVector3d Fwd = FVector3d::ZeroVector;
+		for (const FLane& L : Graph.Lanes())
+			if (L.To == N)
+			{
+				Fwd = L.Dir();
+				break;
+			}
+		Fwd = (Fwd - Up * Fwd.Dot(Up)).GetSafeNormal();
+		if (Fwd.IsNearlyZero())
+			continue;
+		const double Side = 2.0 * Node.Radius + 4.0;
+		AddInstances(Frame(Node.Position, Up, Fwd), {{RoadSurface, FVector(0, 0, -0.11), FVector(Side, Side, 0.3), false}}, JunctionVisuals);
+		for (const FLane& L : Graph.Lanes())
+			if (L.To == N)
+			{
+				const FVector3d D = L.Dir();
+				const FVector3d LaneUp = (Up - D * Up.Dot(D)).GetSafeNormal();
+				AddInstances(Frame(L.End - D * 0.3, LaneUp, D), {{RoadMarking, FVector(0, 0, 0.055), FVector(0.4, 2.6, 0.01), false}}, JunctionVisuals);
+			}
 	}
 }
 

@@ -254,6 +254,8 @@ private:
 	FTransform RoadFrame(const FRoad& Road) const;
 	void AddRoadVisuals(const FRoad& Road);
 	void RemoveRoadVisuals(uint32 Id);
+	/** Junction pads and stop lines (milestone 2), redrawn whenever the roads change. */
+	void UpdateJunctionVisuals();
 	/** Add box instances in the batches of the region around a frame. */
 	void AddInstances(const FTransform& Frame, const TArray<FBoxSpec>& Boxes, TArray<FBoxInstance>& Out);
 	UInstancedStaticMeshComponent* Batch(const FIntVector& Region, UMaterialInterface* Material, bool bShadow);
@@ -338,6 +340,8 @@ private:
 	FRoadSet Roads;
 	/** Each road's box instances. */
 	TMap<uint32, TArray<FBoxInstance>> RoadVisuals;
+	TArray<FBoxInstance> JunctionVisuals;
+	uint32 JunctionRevision = 0;
 	/** Road bed gradings not yet handed to the terrain (it takes one edit at a time). */
 	TArray<FEditOp> PendingGrades;
 	UPROPERTY(Transient)

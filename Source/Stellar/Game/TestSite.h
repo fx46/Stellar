@@ -59,6 +59,8 @@ struct STELLAR_API FTestSitePlan
 	FVector3d OreDepot = FVector3d::ZeroVector, Refinery = FVector3d::ZeroVector, IngotDepot = FVector3d::ZeroVector, FarDepot = FVector3d::ZeroVector;
 	/** Where the gate run removes and rebuilds a road (the pit-head road's ends). */
 	FVector3d GateRoadA = FVector3d::ZeroVector, GateRoadB = FVector3d::ZeroVector;
+	/** Milestone 2: the junction the two hauler loops share. */
+	FVector3d Crossing = FVector3d::ZeroVector;
 
 	// Named places, for the views and the trial.
 	FVector3d RampTop = FVector3d::ZeroVector, RampBottom = FVector3d::ZeroVector, Chamber = FVector3d::ZeroVector;

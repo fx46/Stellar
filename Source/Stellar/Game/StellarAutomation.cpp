@@ -382,6 +382,40 @@ void AStellarAutomation::BuildShots()
 				UE_LOG(LogStellar, Display, TEXT("Tour hauler: %s"), *Line);
 	}));
 	Steps.Add(Shot(TEXT("13_hauler")));
+
+	// Milestone 2: the crossing both loops share. A second hauler joins each loop and both sources
+	// are stocked, so traffic meets at the junction; the shot waits (up to 45 s) for a hauler held
+	// short of it while another crosses, or queued behind one that is.
+	Steps.Add(Do([P, W, S]() {
+		AStructuresActor *St = W->GetStructures();
+		const FStructure *Pit = St->GetSet().At(S.HaulerSource), *Ore = St->GetSet().At(S.HaulerTarget);
+		const FStructure *Ingots = St->GetSet().At(S.OnwardSource), *Far = St->GetSet().At(S.OnwardTarget);
+		if (Pit != nullptr && Ore != nullptr && Ingots != nullptr && Far != nullptr)
+		{
+			FInventory Carrier;
+			Carrier.Add(EItemType::IronOre, 160);
+			St->GetFactory().Deliver(Carrier, Pit->Id, EItemType::IronOre, 160);
+			Carrier.Add(EItemType::IronIngot, 160);
+			St->GetFactory().Deliver(Carrier, Ingots->Id, EItemType::IronIngot, 160);
+			St->PlaceHauler(Pit->Id, Ore->Id);
+			St->PlaceHauler(Ingots->Id, Far->Id);
+		}
+		P()->DirectFreeCam(S.At(24, -14, 12), S.At(6, 7, 0));
+	}));
+	Steps.Add([this, W, S](double) {
+		Phase = TEXT("crossing traffic");
+		for (const FHauler &H : W->GetStructures()->GetHaulers().All())
+			if (H.Blocked.StartsWith(TEXT("waiting for junction")) && StepTime > 2)
+				return true;
+		return StepTime > 45;
+	});
+	Steps.Add(Do([W]() {
+		const AStructuresActor *St = W->GetStructures();
+		for (const FHauler &H : St->GetHaulers().All())
+			for (const FString &Line : St->GetHaulers().Describe(H.Id, St->GetSet()))
+				UE_LOG(LogStellar, Display, TEXT("Tour crossing: %s"), *Line);
+	}));
+	Steps.Add(Shot(TEXT("14_crossing")));
 }
 
 // ---------------- the technical gate ----------------

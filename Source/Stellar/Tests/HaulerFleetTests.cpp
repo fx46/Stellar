@@ -112,7 +112,10 @@ bool FStellarHaulerQueue::RunTest(const FString&)
 	FFleet F;
 	F.Stock(F.A, EItemType::IronOre, 160);
 	const uint32 H1 = F.AddHauler(F.A, F.B, F.At(8));
-	const uint32 H2 = F.Haulers.Add(F.A, F.B, F.At(14));
+	// The second starts in its lane, heading back to A (milestone 2: haulers drive in lanes; one
+	// left standing on the centre line is not seen by traffic until it reaches its lane).
+	const uint32 H2 = F.Haulers.Add(F.A, F.B, F.At(14, -1.5));
+	F.Haulers.Find(H2)->Heading = -F.Fwd;
 	int32 Together = 0, QueuedSeen = 0, Broken = 0;
 	double Closest = 1e9;
 	for (int32 Steps = 0; Steps < 4000 && F.In(F.B, EItemType::IronOre) < 160; Steps++)
@@ -135,7 +138,7 @@ bool FStellarHaulerQueue::RunTest(const FString&)
 		F.In(F.B, EItemType::IronOre));
 	TestEqual(TEXT("never two haulers working one stop"), Together, 0);
 	TestTrue(TEXT("the second queued, saying so"), QueuedSeen > 0);
-	TestTrue(FString::Printf(TEXT("queued at least a gap back (%.1f m)"), Closest), Closest >= FHaulerSet::QueueGap - 0.5);
+	TestTrue(FString::Printf(TEXT("queued clear of the other hauler, never overlapping it (%.1f m; a lane apart is 3 m)"), Closest), Closest >= 2.5);
 	TestEqual(TEXT("ore conserved"), Broken, 0);
 	TestEqual(TEXT("both haulers delivered everything"), F.In(F.B, EItemType::IronOre), 160);
 	TestTrue(TEXT("both made trips"), F.Haulers.Find(H1)->Trips > 0 && F.Haulers.Find(H2)->Trips > 0);

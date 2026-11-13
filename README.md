@@ -67,7 +67,7 @@ changing it (`STELLAR_AUDIO_ONLY=SW_Wind,...` limits it to some of the sounds).
 | N | Rename the selected or hovered survey beacon; Enter saves, Escape cancels |
 | T | Build mode (walking or planning view): 1 pad, 2 depot, 3 beacon, 4 refinery, 5 road; R or wheel rotate; LMB place, RMB/X remove (refused while it holds items). Building is paid from the pockets (Stone from digging, Iron Ingots from the refinery); dismantling refunds half |
 | 5 (build mode) | Road kit: LMB sets the start, LMB the end (the next segment chains on), RMB cancels. 6 m wide, 4-64 m long, ramps up to 12%; grades the terrain into a road bed |
-| 6 (build mode) | Hauler: LMB the depot or machine to load at, then where to unload (11 Iron Ingot + 10 Stone); it drives the roads between them, queueing behind another hauler at a busy stop. LMB on an existing hauler gives it a new loop (free, keeps its cargo). RMB / X on a hauler dismantles it |
+| 6 (build mode) | Hauler: LMB the depot or machine to load at, then where to unload (11 Iron Ingot + 10 Stone); it drives the roads between them in its own lane, keeping a safe gap to the hauler ahead, waiting its turn at junctions and queueing on the road behind a busy stop. LMB on an existing hauler gives it a new loop (free, keeps its cargo). RMB / X on a hauler dismantles it |
 | E / Shift+E (walking, at a depot or refinery) | Hand delivery: unload pockets into a depot, or ore into a refinery's input / take a depot's stock, or a refinery's output |
 | L | Helmet lamp |
 | G | God mode: infinite suit energy, uncapped pace, 120 m reach |
@@ -91,6 +91,7 @@ changing it (`STELLAR_AUDIO_ONLY=SW_Wind,...` limits it to some of the sounds).
 | `Voxel/EditOp.cs`, `Game/BeamDrill.cs` | `Terrain/TerrainEdits` (`FEditOp`), `Player/SculptBrush` | The C2 sculpt brush with its pace and size rules, plus flatten/ramp (grading), carve and fill; removed-volume accounting. |
 | (new) | `Game/TestSite`, `Game/Structures`, `Game/WorldSave`, `Game/StellarAutomation` | Milestone 0b: the test site, structures with stable IDs, sectioned saves, the screenshot tour and the traversal trial. |
 | `Game/ShipSim.cs`, `Recipes.cs` (crafters) | `Game/Factory` | Milestone 1: machines with local input/output buffers and declared ports, depots, links between docked ports, the refinery recipes. No shared pool: the planning view's site stock is view only. See [Docs/MILESTONE_1.md](Docs/MILESTONE_1.md). |
+| (new) | `Game/Roads` (`FLaneGraph`), `Game/Hauler` | Milestone 2: directed lanes, junction nodes and connectors derived from the roads; haulers follow at a safe gap, reserve junctions through to room beyond them, queue at stops, and report deadlocks. See [Docs/MILESTONE_2.md](Docs/MILESTONE_2.md). |
 | `Scale/ScaleStudy.cs` (site, stand-ins) | `Game/StellarWorld` | Same site choice and scale stand-ins (person, robot, drill crawler, brutalist megastructure). |
 | `Game/CharacterMotion.cs`, `Suit.cs` | `Player/CharacterMotion` | Density-field motion, jump/jetpack arbitration, powered flight, suit energy - now in doubles, with planet gravity (9.81 m/s²). |
 | `Game/PlayerController.cs`, `TerrainEditor.cs` (parts) | `Player/AstronautPawn` | Walking, flight, camera up smoothing with parallel-transported heading, the brush, saves. |

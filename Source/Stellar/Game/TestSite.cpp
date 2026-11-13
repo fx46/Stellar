@@ -170,16 +170,25 @@ FTestSitePlan FTestSitePlan::Build(const FPlanetTerrain& Terrain, const FVector3
 	// road across the yard to the ore depot; a hauler runs the loop. Remove the road and the
 	// refinery starves; rebuild it and the loop resumes.
 	S.Structures.Add({ EStructureType::Depot, S.At(6, -14, 0), S.Forward });
-	S.Roads.Add({ S.At(10, -6, 0), S.At(22, 6, 0) });
+	// Milestone 2: the two hauler loops share a crossroads in the yard, arms at right angles. The
+	// south arm runs to the pit-head depot and the east arm towards the ore depot (the ore loop);
+	// the north arm runs to the ingot depot and the west arm to the far depot (the ingot loop).
+	// Every arm is long enough for a hauler to wait on clear of the junction, and the other road
+	// ends are all over 16 m from the pit-head depot, so removing the south arm still cuts the ore
+	// loop (no off-road leg reaches round it).
+	S.Crossing = S.At(6, 7, 0);
+	S.Roads.Add({ S.At(6, -7, 0), S.Crossing });
+	S.Roads.Add({ S.Crossing, S.At(21, 7, 0) });
+	S.Roads.Add({ S.Crossing, S.At(6, 21, 0) });
+	S.Roads.Add({ S.Crossing, S.At(-8, 8, 0) });
 	S.HaulerSource = S.At(6, -14, 0);
 	S.HaulerTarget = S.At(28, 15, 0);
-	S.GateRoadA = S.At(10, -6, 0);
-	S.GateRoadB = S.At(22, 6, 0);
+	S.GateRoadA = S.At(6, -7, 0);
+	S.GateRoadB = S.Crossing;
 	// Milestone 1's gate, "move its output onward": a second hauler takes the refinery's ingots
-	// from the ingot depot along a road across the yard to a far depot. Clear of the tour's road
-	// (y 14, x -6 to -30) and of the chain.
+	// from the ingot depot through the crossing to a far depot. Clear of the tour's road (y 14, x
+	// -6 to -30) and of the chain.
 	S.Structures.Add({ EStructureType::Depot, S.At(-12, 1, 0), S.Forward });
-	S.Roads.Add({ S.At(9, 8, 0), S.At(-5, 3, 0) });
 	S.OnwardSource = S.At(14, 15, 0);
 	S.OnwardTarget = S.At(-12, 1, 0);
 	S.OreDepot = S.At(28, 15, 0);

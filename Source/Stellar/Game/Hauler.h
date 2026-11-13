@@ -3,10 +3,10 @@
 #include "CoreMinimal.h"
 #include "Game/Items.h"
 #include "Game/Construction.h"
+#include "Game/Roads.h"
 
 class FFactory;
 class FStructureSet;
-class FRoadSet;
 struct FStructure;
 
 /**
@@ -19,11 +19,19 @@ struct FStructure;
  *   are conserved exactly as for hand delivery: it loads a depot's stock or a machine's output,
  *   and unloads into a depot's stock or a machine's input (only what one of its recipes uses).
  *   What it carries is whatever the source holds that the target accepts.
- * - Routes run over the road graph (ends that meet within a metre are one node; a road is an edge
- *   both ways unless one-way), with short off-road legs (at most AccessReach) from a stop or the
- *   hauler's position to a road end. No road, no route: the hauler stops and says so; it replans
+ * - Routes run over the lanes (FLaneGraph, milestone 2): a hauler drives in its lane, through
+ *   junction connectors, with short off-road legs (at most AccessReach) between a stop and a road
+ *   end that is not a junction. No road, no route: the hauler stops and says so; it replans
  *   whenever the roads change, so reconnecting the road resumes the loop.
- * - Driving is kinematic along the path at Speed, slower climbing a ramp (more so loaded).
+ * - Traffic (milestone 2): a hauler accelerates and brakes smoothly, follows the hauler ahead in
+ *   its lane at a safe gap (it can always stop short of it), and reserves what it enters
+ *   exclusively - junction nodes, lanes too short to wait on, and the bay of its stop - before it
+ *   enters them. It reserves through: everything up to the next lane with room for it beyond the
+ *   junction (or its stop), all or nothing, so it never stops inside a junction. Simultaneous
+ *   requests go first come, first served, then by lower ID. One hauler works a stop at a time;
+ *   the rest queue on the road. A loop of haulers waiting on each other is detected and reported,
+ *   not prevented.
+ * - Driving is slower climbing a ramp (more so loaded) and through junction turns.
  */
 enum class EHaulerTask : uint8
 {
@@ -50,16 +58,33 @@ struct FHauler
 	double Transfer = 0;
 
 	// Transient, rebuilt by Tick (never saved).
-	TArray<FVector3d> Path;
-	int32 PathAt = 0;
+	FRoute Route;
+	/** Distance along Route of the hauler's centre, and its speed (m/s). */
+	double Along = 0;
+	double Velocity = 0;
 	uint32 PathRevision = MAX_uint32;
 	EHaulerTask PathFor = EHaulerTask::Count;
+	/** Zones it has reserved, each with the distance along Route where its rear frees it. */
+	TArray<TPair<uint64, double>> Held;
+	/** When it first asked for the zones it waits for (first come, first served); negative: not waiting. */
+	double RequestTime = -1;
+	/** The haulers it is waiting for, and what for (a zone, or room on the lane past it). */
+	TArray<uint32> WaitingFor;
+	uint64 WaitZone = 0;
+	bool bWaitRoom = false;
+	/** The hauler ahead it is following (0: none in braking range). */
+	uint32 Leader = 0;
+	/** Seconds stopped while waiting for another hauler (deadlock detection). */
+	double StillTime = 0;
+	/** The lane its centre is on (INDEX_NONE off the lanes), and how far along it. */
+	int32 Lane = INDEX_NONE;
+	double LaneS = 0;
 	/** Why it is not moving or not transferring (empty while it works). */
 	FString Blocked;
+	/** Blocked holds a traffic reason (cleared as soon as it moves). */
+	bool bTrafficStatus = false;
 	/** Trips completed (unloads finished) since it was built or loaded; for tests and the HUD. */
 	int32 Trips = 0;
-	/** Haulers ahead of it at its next stop (0: its turn); set by Tick. */
-	int32 Queued = 0;
 };
 
 class STELLAR_API FHaulerSet
@@ -74,8 +99,16 @@ public:
 	static constexpr double AccessReach = 16.0;
 	/** How far outside a structure's footprint a hauler stops. */
 	static constexpr double StopMargin = 2.5;
-	/** One stop serves one hauler at a time; the next waits this far back along its path per hauler ahead. */
-	static constexpr double QueueGap = 8.0;
+	/** Body length; the gap it keeps to the hauler ahead when stopped. */
+	static constexpr double Length = 6.0;
+	static constexpr double StandGap = 2.0;
+	/** m/s^2: gentle acceleration, firm but comfortable braking. */
+	static constexpr double Accel = 1.5;
+	static constexpr double Brake = 3.0;
+	/** Through a junction connector. */
+	static constexpr double TurnSpeed = 3.5;
+	/** Stopped this long in a loop of haulers waiting on each other: reported as a deadlock. */
+	static constexpr double DeadlockDelay = 4.0;
 
 	/** What one hauler costs: the Godot cargo hauler's parts (core, two cargo pods, two wheel sets) in ingots, plus a stone chassis bed. */
 	static FBuildCost Cost();
@@ -91,7 +124,7 @@ public:
 	bool Reassign(uint32 Id, uint32 Source, uint32 Target);
 	/** The structure the hauler is driving to or working at (0 when idle). */
 	static uint32 StopOf(const FHauler& H);
-	/** Metres left along the hauler's path (the largest double without one). */
+	/** Metres left along the hauler's route (the largest double without one). */
 	static double Remaining(const FHauler& H);
 	FHauler* Find(uint32 Id);
 	const FHauler* Find(uint32 Id) const;
@@ -102,8 +135,8 @@ public:
 	/** Where a hauler stops at S when it comes from Toward: just outside the footprint edge nearest Toward. */
 	static FVector3d StopFor(const FStructure& S, const FVector3d& Toward);
 	/**
-	 * A drivable path from From to To over the roads (both ends join the network by straight legs
-	 * of at most AccessReach, or by standing on a road). False with a reason when there is none.
+	 * A drivable path from From to To over the lanes (both ends join the network by straight legs
+	 * of at most AccessReach, or by standing on a road), as points. False with a reason when there is none.
 	 */
 	static bool FindPath(const FRoadSet& Roads, const FVector3d& From, const FVector3d& To, TArray<FVector3d>& OutPath, FString& OutWhy);
 
@@ -112,6 +145,12 @@ public:
 
 	/** Everything carried. For planning only (the site's view-only stock). */
 	FInventory Aggregate() const;
+	/** The lanes the haulers route over (rebuilt when the roads change). */
+	const FLaneGraph& GetGraph() const { return Graph; }
+	/** Haulers stopped in a loop waiting on each other, one sorted list per loop; refreshed by Tick. */
+	const TArray<TArray<uint32>>& GetDeadlocks() const { return Deadlocks; }
+	/** Who holds a zone (0: free). */
+	uint32 HolderOf(uint64 Zone) const;
 	/** Inspect / HUD lines for one hauler. */
 	TArray<FString> Describe(uint32 Id, const FStructureSet& Structures) const;
 
@@ -120,9 +159,29 @@ public:
 private:
 	/** Where the hauler's current leg ends: the stop at the source or the target. */
 	bool Goal(const FHauler& H, const FStructureSet& Structures, const FRoadSet& Roads, FVector3d& Out) const;
-	/** Drive along the path for Dt, stopping HoldBack metres short of its end (queueing). */
-	void Drive(FHauler& H, double Dt, double HoldBack) const;
+	/** The first leg from the hauler's rear on whose zones it does not hold all (INDEX_NONE: none). */
+	static int32 Boundary(const FHauler& H);
+	/** Where its centre must stop for the unreserved leg B (clear of a hauler standing at its stop). */
+	double HoldPoint(const FHauler& H, int32 B) const;
+	/** One hauler's lane occupancy, in lane coordinates. */
+	struct FOccupant
+	{
+		uint32 Id;
+		double Rear, Front;
+	};
+	/** Reserve the next stretch if the hauler is close enough to need it. */
+	void Request(FHauler& H, const TMap<int32, TArray<FOccupant>>& OnLane);
+	/** Drive for Dt; true when it reached the end of its route. */
+	bool Drive(FHauler& H, double Dt, const TMap<int32, TArray<FOccupant>>& OnLane, const FStructureSet& Structures);
+	/** Find loops of stopped haulers waiting on each other; fill Deadlocks and their reasons. */
+	void DetectDeadlocks();
 
 	TArray<FHauler> Items;
 	uint32 NextId = 1;
+	// Transient traffic state.
+	FLaneGraph Graph;
+	uint32 GraphRevision = MAX_uint32;
+	double Clock = 0;
+	TMap<uint64, uint32> Reserved;
+	TArray<TArray<uint32>> Deadlocks;
 };

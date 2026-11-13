@@ -6,9 +6,6 @@
 
 namespace
 {
-	/** Road ends closer than this are one junction node. */
-	constexpr double JoinTolerance = 1.0;
-
 	const TCHAR* TaskName(EHaulerTask T)
 	{
 		switch (T)
@@ -21,11 +18,35 @@ namespace
 		}
 	}
 
+	bool IsDriving(const FHauler& H) { return H.Task == EHaulerTask::ToSource || H.Task == EHaulerTask::ToTarget; }
+
+	bool Holds(const FHauler& H, uint64 Zone)
+	{
+		return H.Held.ContainsByPredicate([Zone](const TPair<uint64, double>& P) { return P.Key == Zone; });
+	}
+
 	/** Horizontal part of D at the local up of a point. */
 	FVector3d Level(const FVector3d& D, const FVector3d& At)
 	{
 		const FVector3d U = At.GetSafeNormal();
 		return D - U * D.Dot(U);
+	}
+
+	/** Whether two hauler footprints (FHaulerSet::Length by 2.5 m along their headings, grown by
+	 * Margin) overlap: separating axes in the level plane at A. */
+	bool Footprints(const FVector3d& PA, const FVector3d& HA, const FVector3d& PB, const FVector3d& HB, double Margin)
+	{
+		const FVector3d Up = PA.GetSafeNormal();
+		const FVector3d FA = Level(HA, PA).GetSafeNormal(), FB = Level(HB, PA).GetSafeNormal();
+		if (FA.IsNearlyZero() || FB.IsNearlyZero())
+			return FVector3d::Dist(PA, PB) < FHaulerSet::Length + Margin;
+		const FVector3d RA = Up.Cross(FA), RB = Up.Cross(FB);
+		const double HL = FHaulerSet::Length * 0.5 + Margin * 0.5, HW = 1.25 + Margin * 0.5;
+		const FVector3d D = PB - PA;
+		for (const FVector3d& Axis : {FA, RA, FB, RB})
+			if (FMath::Abs(D.Dot(Axis)) > HL * (FMath::Abs(FA.Dot(Axis)) + FMath::Abs(FB.Dot(Axis))) + HW * (FMath::Abs(RA.Dot(Axis)) + FMath::Abs(RB.Dot(Axis))))
+				return false;
+		return true;
 	}
 }
 
@@ -64,27 +85,24 @@ bool FHaulerSet::Reassign(uint32 Id, uint32 Source, uint32 Target)
 	// refuses stays aboard, reported by Unloading, until the hauler is reassigned again.
 	H->Task = H->Cargo.Total() > 0 ? EHaulerTask::ToTarget : EHaulerTask::ToSource;
 	H->Transfer = 0;
-	H->Path.Reset();
-	H->PathAt = 0;
+	H->Route.Legs.Reset();
+	H->Along = 0;
+	H->Velocity = 0;
+	H->Held.Reset();
+	H->RequestTime = -1;
+	H->WaitingFor.Reset();
+	H->StillTime = 0;
+	H->Lane = INDEX_NONE;
 	H->PathRevision = MAX_uint32;
 	H->PathFor = EHaulerTask::Count;
 	H->Blocked.Reset();
-	H->Queued = 0;
+	H->bTrafficStatus = false;
 	return true;
 }
 
 double FHaulerSet::Remaining(const FHauler& H)
 {
-	if (H.Path.Num() == 0)
-		return TNumericLimits<double>::Max();
-	double R = 0;
-	FVector3d At = H.Position;
-	for (int32 I = H.PathAt + 1; I < H.Path.Num(); I++)
-	{
-		R += FVector3d::Dist(At, H.Path[I]);
-		At = H.Path[I];
-	}
-	return R;
+	return H.Route.Legs.Num() == 0 ? TNumericLimits<double>::Max() : FMath::Max(0.0, H.Route.Length() - H.Along);
 }
 
 uint32 FHaulerSet::StopOf(const FHauler& H)
@@ -138,103 +156,13 @@ FVector3d FHaulerSet::StopFor(const FStructure& S, const FVector3d& Toward)
 
 bool FHaulerSet::FindPath(const FRoadSet& Roads, const FVector3d& From, const FVector3d& To, TArray<FVector3d>& OutPath, FString& OutWhy)
 {
+	FLaneGraph Graph;
+	Graph.Build(Roads);
+	FRoute Route;
 	OutPath.Reset();
-	// Nodes: 0 = From, 1 = To, then road junctions (ends within JoinTolerance merge).
-	TArray<FVector3d> Nodes = {From, To};
-	auto NodeOf = [&Nodes](const FVector3d& P)
-	{
-		for (int32 I = 2; I < Nodes.Num(); I++)
-			if (FVector3d::Dist(Nodes[I], P) <= JoinTolerance)
-				return I;
-		return Nodes.Add(P);
-	};
-	struct FEdge
-	{
-		int32 To;
-		double Length;
-	};
-	TArray<TArray<FEdge>> Out;
-	auto Link = [&Out, &Nodes](int32 A, int32 B, double L)
-	{
-		if (Out.Num() < Nodes.Num())
-			Out.SetNum(Nodes.Num());
-		Out[A].Add({B, L});
-	};
-	for (const FRoad& R : Roads.All())
-	{
-		const int32 A = NodeOf(R.Start), B = NodeOf(R.End);
-		Link(A, B, R.Length());
-		if (!R.bOneWay)
-			Link(B, A, R.Length());
-	}
-	Out.SetNum(Nodes.Num());
-	// Joining the network: a road the point stands on (both its ends, or the end it leads to if
-	// one-way), else road ends within AccessReach by a straight off-road leg.
-	auto Join = [&](int32 Point, bool bOutgoing)
-	{
-		const FVector3d P = Nodes[Point];
-		if (const FRoad* On = Roads.At(P, 0.5))
-		{
-			const int32 A = NodeOf(On->Start), B = NodeOf(On->End);
-			Out.SetNum(Nodes.Num());
-			const bool bToA = !On->bOneWay || !bOutgoing, bToB = !On->bOneWay || bOutgoing;
-			if (bOutgoing)
-			{
-				if (bToA) Link(Point, A, FVector3d::Dist(P, Nodes[A]));
-				if (bToB) Link(Point, B, FVector3d::Dist(P, Nodes[B]));
-			}
-			else
-			{
-				if (bToA) Link(A, Point, FVector3d::Dist(P, Nodes[A]));
-				if (bToB) Link(B, Point, FVector3d::Dist(P, Nodes[B]));
-			}
-		}
-		for (int32 I = 2; I < Nodes.Num(); I++)
-		{
-			const double D = FVector3d::Dist(P, Nodes[I]);
-			if (D <= AccessReach)
-				bOutgoing ? Link(Point, I, D) : Link(I, Point, D);
-		}
-	};
-	Join(0, true);
-	Join(1, false);
-	if (FVector3d::Dist(From, To) <= AccessReach)
-		Link(0, 1, FVector3d::Dist(From, To));
-	Out.SetNum(Nodes.Num());
-
-	// Dijkstra over a handful of nodes.
-	TArray<double> Best;
-	Best.Init(TNumericLimits<double>::Max(), Nodes.Num());
-	TArray<int32> Prev;
-	Prev.Init(INDEX_NONE, Nodes.Num());
-	TArray<bool> Done;
-	Done.Init(false, Nodes.Num());
-	Best[0] = 0;
-	for (;;)
-	{
-		int32 U = INDEX_NONE;
-		for (int32 I = 0; I < Nodes.Num(); I++)
-			if (!Done[I] && Best[I] < TNumericLimits<double>::Max() && (U == INDEX_NONE || Best[I] < Best[U]))
-				U = I;
-		if (U == INDEX_NONE || U == 1)
-			break;
-		Done[U] = true;
-		for (const FEdge& E : Out[U])
-			if (Best[U] + E.Length < Best[E.To])
-			{
-				Best[E.To] = Best[U] + E.Length;
-				Prev[E.To] = U;
-			}
-	}
-	if (Prev[1] == INDEX_NONE && FVector3d::Dist(From, To) > 1e-3)
-	{
-		OutWhy = Roads.All().Num() == 0 ? TEXT("no roads") : TEXT("no road connects it");
+	if (!Graph.FindRoute(From, FVector3d::ZeroVector, To, AccessReach, 0, 0, Route, OutWhy))
 		return false;
-	}
-	for (int32 N = 1; N != INDEX_NONE; N = Prev[N])
-		OutPath.Insert(Nodes[N], 0);
-	if (OutPath[0] != From)
-		OutPath.Insert(From, 0);
+	Route.Flatten(OutPath);
 	return true;
 }
 
@@ -256,99 +184,334 @@ bool FHaulerSet::Goal(const FHauler& H, const FStructureSet& Structures, const F
 	return true;
 }
 
-void FHaulerSet::Drive(FHauler& H, double Dt, double HoldBack) const
+int32 FHaulerSet::Boundary(const FHauler& H)
 {
-	double Budget = Dt;
-	const double Fill = double(H.Cargo.Total()) / Capacity;
-	// Queueing: never closer than HoldBack to the end of the path.
-	double Allowed = HoldBack > 0 ? Remaining(H) - HoldBack : TNumericLimits<double>::Max();
-	while (Budget > 0 && H.PathAt < H.Path.Num() - 1 && Allowed > 1e-6)
-	{
-		const FVector3d A = H.Position, B = H.Path[H.PathAt + 1];
-		const FVector3d D = B - A;
-		const double Length = D.Length();
-		if (Length < 1e-3)
+	const TArray<FRouteLeg>& Legs = H.Route.Legs;
+	if (Legs.Num() == 0)
+		return INDEX_NONE;
+	for (int32 K = H.Route.LegAt(FMath::Max(0.0, H.Along - Length * 0.5)); K < Legs.Num(); K++)
+		for (const uint64 Z : Legs[K].Zones)
+			if (!Holds(H, Z))
+				return K;
+	return INDEX_NONE;
+}
+
+double FHaulerSet::HoldPoint(const FHauler& H, int32 B) const
+{
+	const TArray<FRouteLeg>& Legs = H.Route.Legs;
+	// The front half a metre short of the unreserved leg.
+	double Stop = Legs[B].StartS - Length * 0.5 - 0.5;
+	// A busy stop: also clear of the hauler standing at it (it may stand across the road end),
+	// but never so far back that its own rear stays in the junction behind.
+	if (B == Legs.Num() - 1 && B > 0)
+		for (const uint64 Z : Legs[B].Zones)
 		{
-			H.PathAt++;
+			const uint32* Who = LaneZones::KindOf(Z) == LaneZones::Bay && !Holds(H, Z) ? Reserved.Find(Z) : nullptr;
+			const FHauler* There = Who != nullptr ? Find(*Who) : nullptr;
+			if (There == nullptr || IsDriving(*There))
+				continue;
+			const double Floor = Legs[B - 1].Kind == ERouteLeg::Lane ? FMath::Min(Stop, Legs[B - 1].StartS + Length * 0.5 + 0.5) : Stop;
+			FVector3d Dir;
+			while (Stop > Floor)
+			{
+				const FVector3d P = H.Route.At(Stop, &Dir);
+				if (!Footprints(P, Level(Dir, P), There->Position, There->Heading, 0.5))
+					break;
+				Stop = FMath::Max(Floor, Stop - 0.5);
+			}
+		}
+	return Stop;
+}
+
+uint32 FHaulerSet::HolderOf(uint64 Zone) const
+{
+	const uint32* Who = Reserved.Find(Zone);
+	return Who != nullptr ? *Who : 0;
+}
+
+void FHaulerSet::Request(FHauler& H, const TMap<int32, TArray<FOccupant>>& OnLane)
+{
+	H.WaitingFor.Reset();
+	H.WaitZone = 0;
+	H.bWaitRoom = false;
+	const int32 B = Boundary(H);
+	if (B == INDEX_NONE)
+	{
+		H.RequestTime = -1;
+		return;
+	}
+	const TArray<FRouteLeg>& Legs = H.Route.Legs;
+	// Ask once it is within braking distance (plus a margin) of where it would have to stop.
+	if (HoldPoint(H, B) - H.Along > H.Velocity * H.Velocity / (2 * Brake) + 2.5)
+		return;
+	// Reserve through: every zone up to the next lane it may wait on (or the end of the route).
+	TArray<TPair<uint64, double>, TInlineAllocator<8>> Want;
+	int32 RoomLane = INDEX_NONE;
+	double RoomFrom = 0;
+	for (int32 K = B; K < Legs.Num(); K++)
+	{
+		const FRouteLeg& Leg = Legs[K];
+		if (Leg.Zones.Num() == 0)
+		{
+			if (Leg.Kind == ERouteLeg::Lane)
+			{
+				RoomLane = Leg.Lane;
+				RoomFrom = Leg.LaneFrom;
+				break;
+			}
 			continue;
 		}
-		// Slower uphill, by grade against the steepest ramp, more so loaded.
-		const double Rise = B.Length() - A.Length();
-		const double Run = Level(D, A).Length();
-		const double Grade = Run > 1e-3 ? Rise / Run : 0.0;
-		const double Climb = FMath::Clamp(Grade / Roads::MaxGrade, 0.0, 1.5);
-		const double V = Speed * (1.0 - 0.45 * Climb * (0.4 + 0.6 * Fill)) * (Grade < -0.06 ? 0.85 : 1.0);
-		const FVector3d Flat = Level(D, A);
-		if (!Flat.IsNearlyZero())
-			H.Heading = Flat.GetSafeNormal();
-		const double Step = FMath::Min(V * Budget, Allowed);
-		if (Step >= Length)
+		for (const uint64 Z : Leg.Zones)
 		{
-			H.Position = B;
-			H.PathAt++;
-			Budget -= Length / V;
-			Allowed -= Length;
-		}
-		else
-		{
-			H.Position = A + D / Length * Step;
-			Budget = 0;
-			Allowed -= Step;
+			TPair<uint64, double>* Have = Want.FindByPredicate([Z](const TPair<uint64, double>& P) { return P.Key == Z; });
+			if (Have != nullptr)
+				Have->Value = FMath::Max(Have->Value, Leg.EndS());
+			else
+				Want.Add({Z, Leg.EndS()});
 		}
 	}
+	bool bOk = true;
+	for (const TPair<uint64, double>& W : Want)
+		if (const uint32* Who = Reserved.Find(W.Key))
+			if (*Who != H.Id)
+			{
+				bOk = false;
+				H.WaitingFor.AddUnique(*Who);
+				if (H.WaitZone == 0)
+					H.WaitZone = W.Key;
+			}
+	// Room past the junction: the whole hauler plus its gap must fit at the lane's entry.
+	if (RoomLane != INDEX_NONE)
+		if (const TArray<FOccupant>* Occ = OnLane.Find(RoomLane))
+			for (const FOccupant& O : *Occ)
+				if (O.Id != H.Id && O.Front > RoomFrom && O.Rear < RoomFrom + Length + StandGap + 0.5)
+				{
+					bOk = false;
+					H.bWaitRoom = H.WaitZone == 0;
+					H.WaitingFor.AddUnique(O.Id);
+				}
+	if (!bOk)
+	{
+		if (H.RequestTime < 0)
+			H.RequestTime = Clock;
+		return;
+	}
+	for (const TPair<uint64, double>& W : Want)
+	{
+		TPair<uint64, double>* Have = H.Held.FindByPredicate([&W](const TPair<uint64, double>& P) { return P.Key == W.Key; });
+		if (Have != nullptr)
+			Have->Value = FMath::Max(Have->Value, W.Value);
+		else
+			H.Held.Add(W);
+		Reserved.Add(W.Key, H.Id);
+	}
+	H.RequestTime = -1;
+}
+
+bool FHaulerSet::Drive(FHauler& H, double Dt, const TMap<int32, TArray<FOccupant>>& OnLane, const FStructureSet& Structures)
+{
+	const FRoute& R = H.Route;
+	const TArray<FRouteLeg>& Legs = R.Legs;
+	double Limit = R.Length();
+	enum class ECause : uint8 { None, Zone, Leader } Cause = ECause::None;
+	const int32 B = Boundary(H);
+	if (B != INDEX_NONE)
+	{
+		const double Stop = HoldPoint(H, B);
+		if (Stop < Limit)
+		{
+			Limit = Stop;
+			Cause = ECause::Zone;
+		}
+	}
+	// The hauler ahead in the same lane, within braking range: stop a standing gap behind its rear.
+	H.Leader = 0;
+	const double Front = H.Along + Length * 0.5;
+	const double Range = Front + H.Velocity * H.Velocity / (2 * Brake) + StandGap + 12.0;
+	for (int32 K = R.LegAt(FMath::Max(0.0, H.Along - Length * 0.5)); K < Legs.Num() && Legs[K].StartS <= Range; K++)
+	{
+		const FRouteLeg& Leg = Legs[K];
+		const TArray<FOccupant>* Occ = Leg.Kind == ERouteLeg::Lane ? OnLane.Find(Leg.Lane) : nullptr;
+		if (Occ == nullptr)
+			continue;
+		for (const FOccupant& O : *Occ)
+		{
+			if (O.Id == H.Id || O.Front <= Leg.LaneFrom || O.Front > Leg.LaneFrom + Leg.Length() + 1e-6)
+				continue;
+			const double TheirFront = Leg.StartS + (O.Front - Leg.LaneFrom);
+			if (TheirFront <= Front + 1e-6)
+				continue; // behind (or beside) it
+			const double Stop = Leg.StartS + (O.Rear - Leg.LaneFrom) - StandGap - Length * 0.5;
+			if (Stop < Limit)
+			{
+				Limit = Stop;
+				Cause = ECause::Leader;
+				H.Leader = O.Id;
+			}
+		}
+	}
+	// Top speed here: slower uphill by grade against the steepest ramp, more so loaded; slower turning.
+	FVector3d Dir;
+	const FVector3d P0 = R.At(H.Along, &Dir);
+	const FVector3d Up = P0.GetSafeNormal();
+	const double Rise = Dir.Dot(Up);
+	const double Run = FMath::Sqrt(FMath::Max(1e-9, 1.0 - Rise * Rise));
+	const double Grade = Rise / Run;
+	const double Fill = double(H.Cargo.Total()) / Capacity;
+	const double Climb = FMath::Clamp(Grade / Roads::MaxGrade, 0.0, 1.5);
+	double Top = Speed * (1.0 - 0.45 * Climb * (0.4 + 0.6 * Fill)) * (Grade < -0.06 ? 0.85 : 1.0);
+	const int32 Here = R.LegAt(H.Along);
+	if (Here != INDEX_NONE && Legs[Here].Kind == ERouteLeg::Connector)
+		Top = FMath::Min(Top, TurnSpeed);
+	const double Room = FMath::Max(0.0, Limit - H.Along);
+	const double V = FMath::Min3(H.Velocity + Accel * Dt, Top, FMath::Sqrt(2 * Brake * Room));
+	H.Along += FMath::Min(V * Dt, Room);
+	H.Velocity = Room - V * Dt < 1e-4 ? 0.0 : V;
+	H.Position = R.At(H.Along, &Dir);
+	const FVector3d Flat = Level(Dir, H.Position);
+	if (!Flat.IsNearlyZero(1e-6))
+		H.Heading = Flat.GetSafeNormal();
+	// Release what its rear has left behind.
+	const double Rear = H.Along - Length * 0.5;
+	H.Held.RemoveAll([Rear](const TPair<uint64, double>& P) { return P.Value < Rear + 1e-6; });
+	const int32 Now = R.LegAt(H.Along);
+	H.Lane = Now != INDEX_NONE && Legs[Now].Kind == ERouteLeg::Lane ? Legs[Now].Lane : INDEX_NONE;
+	H.LaneS = H.Lane != INDEX_NONE ? Legs[Now].LaneFrom + (H.Along - Legs[Now].StartS) : 0.0;
+
+	const bool bArrived = H.Along >= R.Length() - 1e-4 && B == INDEX_NONE;
+	// Why it stands still, when another hauler is the reason.
+	if (!bArrived && H.Velocity < 0.05 && Cause != ECause::None)
+	{
+		if (Cause == ECause::Leader)
+		{
+			H.WaitingFor = {H.Leader};
+			H.Blocked = FString::Printf(TEXT("following #%u"), H.Leader);
+		}
+		else if (H.WaitingFor.Num() > 0)
+		{
+			const uint32 Who = H.WaitingFor[0];
+			const LaneZones::EKind Kind = LaneZones::KindOf(H.WaitZone);
+			if (H.bWaitRoom)
+				H.Blocked = FString::Printf(TEXT("waiting for room past the junction (#%u in the way)"), Who);
+			else if (Kind == LaneZones::Bay)
+			{
+				const FStructure* S = Structures.Find(LaneZones::IdOf(H.WaitZone));
+				H.Blocked = FString::Printf(TEXT("queued at %s #%u (#%u there)"), S != nullptr ? FStructureSet::NameOf(S->Type) : TEXT("stop"),
+					LaneZones::IdOf(H.WaitZone), Who);
+			}
+			else if (Kind == LaneZones::Node && Graph.Nodes().IsValidIndex(int32(LaneZones::IdOf(H.WaitZone))) &&
+					 !Graph.Nodes()[LaneZones::IdOf(H.WaitZone)].IsJunction())
+				H.Blocked = FString::Printf(TEXT("waiting for #%u to clear the road end"), Who);
+			else
+				H.Blocked = FString::Printf(TEXT("waiting for junction (#%u crossing)"), Who);
+		}
+		else
+			H.Blocked = TEXT("waiting for junction");
+		H.bTrafficStatus = true;
+		H.StillTime = H.WaitingFor.Num() > 0 ? H.StillTime + Dt : 0.0;
+	}
+	else
+	{
+		if (H.bTrafficStatus)
+		{
+			H.Blocked.Reset();
+			H.bTrafficStatus = false;
+		}
+		H.StillTime = 0;
+		if (Cause != ECause::Zone || H.Velocity > 0.05)
+			H.WaitingFor.Reset();
+	}
+	return bArrived;
 }
 
 void FHaulerSet::Tick(double Dt, FFactory& Factory, const FStructureSet& Structures, const FRoadSet& Roads, uint32 RoadRevision)
 {
 	if (Dt <= 0)
 		return;
-	// Pass 1: every driving hauler's path, so the queue below compares current distances.
+	Clock += Dt;
+	if (GraphRevision != RoadRevision)
+	{
+		Graph.Build(Roads);
+		GraphRevision = RoadRevision;
+	}
+	// 1. Routes for driving haulers whose roads or task changed. A replan drops every reservation
+	// but the bay it stands in, which it frees once it has driven out of it.
 	for (FHauler& H : Items)
 	{
-		const bool bDriving = H.Task == EHaulerTask::ToSource || H.Task == EHaulerTask::ToTarget;
 		const FStructure* Src = Structures.Find(H.Source);
 		const FStructure* Tgt = Structures.Find(H.Target);
-		if (!bDriving || Src == nullptr || Tgt == nullptr || (H.PathRevision == RoadRevision && H.PathFor == H.Task))
+		if (!IsDriving(H) || Src == nullptr || Tgt == nullptr || (H.PathRevision == RoadRevision && H.PathFor == H.Task))
 			continue;
-		FVector3d G;
-		FString Why;
 		H.PathRevision = RoadRevision;
 		H.PathFor = H.Task;
-		H.PathAt = 0;
-		if (Goal(H, Structures, Roads, G) && FindPath(Roads, H.Position, G, H.Path, Why))
+		uint32 Bay = 0;
+		for (const TPair<uint64, double>& P : H.Held)
+			if (LaneZones::KindOf(P.Key) == LaneZones::Bay)
+				Bay = LaneZones::IdOf(P.Key);
+		H.Held.RemoveAll([](const TPair<uint64, double>& P) { return LaneZones::KindOf(P.Key) != LaneZones::Bay; });
+		H.Along = 0;
+		H.RequestTime = -1;
+		FVector3d G;
+		FString Why;
+		if (Goal(H, Structures, Roads, G) && Graph.FindRoute(H.Position, H.Heading, G, AccessReach, Bay, StopOf(H), H.Route, Why))
+		{
 			H.Blocked.Reset();
+			H.bTrafficStatus = false;
+			const uint64 Zone = LaneZones::Make(LaneZones::Bay, Bay);
+			const bool bInFirst = H.Route.Legs[0].Zones.Contains(Zone);
+			for (TPair<uint64, double>& P : H.Held)
+				P.Value = bInFirst ? H.Route.Legs[0].EndS() : -1.0;
+			H.Held.RemoveAll([](const TPair<uint64, double>& P) { return P.Value < 0; });
+		}
 		else
 		{
 			const FStructure* To = H.Task == EHaulerTask::ToSource ? Src : Tgt;
-			H.Path.Reset();
+			H.Route.Legs.Reset();
+			H.Velocity = 0;
+			H.Lane = INDEX_NONE;
 			H.Blocked = FString::Printf(TEXT("no route to %s #%u: %s"), FStructureSet::NameOf(To->Type), To->Id, *Why);
+			H.bTrafficStatus = false;
 		}
 	}
-	// Pass 2: one hauler at a stop at a time. Ahead of a driving hauler: whoever is loading or
-	// unloading at its stop, and whoever drives to the same stop with less of the way left (ties by
-	// ID), so arrivals queue back along the road in order.
-	TArray<double> Left;
-	Left.SetNum(Items.Num());
-	for (int32 I = 0; I < Items.Num(); I++)
-		Left[I] = Remaining(Items[I]);
-	for (int32 I = 0; I < Items.Num(); I++)
+	// 2. Who holds what. A hauler at work holds the bay of its stop.
+	Reserved.Reset();
+	for (FHauler& H : Items)
 	{
-		FHauler& H = Items[I];
-		H.Queued = 0;
-		if (H.Task != EHaulerTask::ToSource && H.Task != EHaulerTask::ToTarget)
-			continue;
-		const uint32 Stop = StopOf(H);
-		for (int32 J = 0; J < Items.Num(); J++)
+		if (H.Task == EHaulerTask::Loading || H.Task == EHaulerTask::Unloading)
 		{
-			const FHauler& X = Items[J];
-			if (J == I || StopOf(X) != Stop)
-				continue;
-			const bool bWorking = X.Task == EHaulerTask::Loading || X.Task == EHaulerTask::Unloading;
-			const bool bNearer = !bWorking && X.Path.Num() > 0 && (Left[J] < Left[I] || (Left[J] == Left[I] && X.Id < H.Id));
-			if (bWorking || bNearer)
-				H.Queued++;
+			const uint64 Bay = LaneZones::Make(LaneZones::Bay, StopOf(H));
+			if (!Holds(H, Bay))
+				H.Held.Add({Bay, TNumericLimits<double>::Max()});
 		}
+		for (const TPair<uint64, double>& P : H.Held)
+			if (!Reserved.Contains(P.Key))
+				Reserved.Add(P.Key, H.Id);
 	}
+	// 3. Who is on which lane, in lane coordinates.
+	TMap<int32, TArray<FOccupant>> OnLane;
+	for (const FHauler& H : Items)
+	{
+		if (!IsDriving(H))
+			continue;
+		const double Rear = H.Along - Length * 0.5, Front = H.Along + Length * 0.5;
+		for (const FRouteLeg& Leg : H.Route.Legs)
+			if (Leg.Kind == ERouteLeg::Lane && Leg.EndS() > Rear && Leg.StartS < Front)
+				OnLane.FindOrAdd(Leg.Lane).Add({H.Id, Leg.LaneFrom + FMath::Max(Rear, Leg.StartS) - Leg.StartS,
+													Leg.LaneFrom + FMath::Min(Front, Leg.EndS()) - Leg.StartS});
+	}
+	// 4. Reservations, first come first served, then by ID.
+	TArray<int32> Order;
+	for (int32 I = 0; I < Items.Num(); I++)
+		if (IsDriving(Items[I]) && Items[I].Route.Legs.Num() > 0)
+			Order.Add(I);
+	Order.Sort([this](int32 A, int32 B) {
+		const double TA = Items[A].RequestTime < 0 ? TNumericLimits<double>::Max() : Items[A].RequestTime;
+		const double TB = Items[B].RequestTime < 0 ? TNumericLimits<double>::Max() : Items[B].RequestTime;
+		return TA != TB ? TA < TB : Items[A].Id < Items[B].Id;
+	});
+	for (const int32 I : Order)
+		Request(Items[I], OnLane);
+	// 5. Drive, load and unload.
 	for (FHauler& H : Items)
 	{
 		const FStructure* Src = Structures.Find(H.Source);
@@ -356,6 +519,8 @@ void FHaulerSet::Tick(double Dt, FFactory& Factory, const FStructureSet& Structu
 		if (Src == nullptr || Tgt == nullptr || !FFactory::HasNode(Src->Type) || !FFactory::HasNode(Tgt->Type))
 		{
 			H.Blocked = Src == nullptr || !FFactory::HasNode(Src->Type) ? TEXT("its source is gone") : TEXT("its target is gone");
+			H.bTrafficStatus = false;
+			H.Velocity = 0;
 			continue;
 		}
 		switch (H.Task)
@@ -363,25 +528,23 @@ void FHaulerSet::Tick(double Dt, FFactory& Factory, const FStructureSet& Structu
 		case EHaulerTask::ToSource:
 		case EHaulerTask::ToTarget:
 		{
-			if (H.Path.Num() == 0)
+			if (H.Route.Legs.Num() == 0)
 				break; // no route (pass 1 says why)
-			const FStructure* To = H.Task == EHaulerTask::ToSource ? Src : Tgt;
-			const double HoldBack = H.Queued * QueueGap;
-			Drive(H, Dt, HoldBack);
-			if (H.Queued > 0)
+			if (Drive(H, Dt, OnLane, Structures))
 			{
-				// Waiting its turn behind whoever is at the stop or nearer to it.
-				if (Remaining(H) <= HoldBack + 0.05)
-					H.Blocked = FString::Printf(TEXT("queued at %s #%u (%d ahead)"), FStructureSet::NameOf(To->Type), To->Id, H.Queued);
-				break;
-			}
-			if (H.Blocked.StartsWith(TEXT("queued")))
-				H.Blocked.Reset();
-			if (H.PathAt >= H.Path.Num() - 1)
-			{
+				// At the stop: keep only its bay.
+				const uint64 Bay = LaneZones::Make(LaneZones::Bay, StopOf(H));
+				H.Held.RemoveAll([Bay](const TPair<uint64, double>& P) { return P.Key != Bay; });
+				for (TPair<uint64, double>& P : H.Held)
+					P.Value = TNumericLimits<double>::Max();
 				H.Task = H.Task == EHaulerTask::ToSource ? EHaulerTask::Loading : EHaulerTask::Unloading;
 				H.Transfer = 0;
-				H.Path.Reset();
+				H.Route.Legs.Reset();
+				H.Along = 0;
+				H.Velocity = 0;
+				H.Lane = INDEX_NONE;
+				H.Leader = 0;
+				H.WaitingFor.Reset();
 				H.PathFor = EHaulerTask::Count;
 			}
 			break;
@@ -413,6 +576,7 @@ void FHaulerSet::Tick(double Dt, FFactory& Factory, const FStructureSet& Structu
 					FStructureSet::NameOf(Tgt->Type), Tgt->Id);
 			else
 				H.Blocked.Reset();
+			H.bTrafficStatus = false;
 			break;
 		}
 		case EHaulerTask::Unloading:
@@ -439,11 +603,88 @@ void FHaulerSet::Tick(double Dt, FFactory& Factory, const FStructureSet& Structu
 				H.Blocked = FString::Printf(TEXT("waiting: %s #%u takes no more"), FStructureSet::NameOf(Tgt->Type), Tgt->Id);
 			else
 				H.Blocked.Reset();
+			H.bTrafficStatus = false;
 			break;
 		}
 		default:
 			break;
 		}
+	}
+	DetectDeadlocks();
+}
+
+void FHaulerSet::DetectDeadlocks()
+{
+	// Haulers stopped a while for another hauler; a loop among them is a deadlock. Those merely
+	// queued behind a loop are stuck by it, and say so.
+	Deadlocks.Reset();
+	TMap<uint32, const FHauler*> Still;
+	for (const FHauler& H : Items)
+		if (IsDriving(H) && H.StillTime >= DeadlockDelay && H.WaitingFor.Num() > 0)
+			Still.Add(H.Id, &H);
+	if (Still.Num() == 0)
+		return;
+	auto InLoop = [&Still](uint32 Start)
+	{
+		TArray<uint32> Stack = Still[Start]->WaitingFor;
+		TSet<uint32> Seen;
+		while (Stack.Num() > 0)
+		{
+			const uint32 X = Stack.Pop(EAllowShrinking::No);
+			if (X == Start)
+				return true;
+			const FHauler* const* Next = Still.Find(X);
+			if (Next == nullptr || Seen.Contains(X))
+				continue;
+			Seen.Add(X);
+			Stack.Append((*Next)->WaitingFor);
+		}
+		return false;
+	};
+	TSet<uint32> Looped;
+	for (const TPair<uint32, const FHauler*>& P : Still)
+		if (InLoop(P.Key))
+			Looped.Add(P.Key);
+	// Group the loops: haulers that wait on each other (both ways) are one loop.
+	TSet<uint32> Placed;
+	for (const uint32 Id : Looped)
+	{
+		if (Placed.Contains(Id))
+			continue;
+		TArray<uint32> Group = {Id};
+		Placed.Add(Id);
+		for (int32 I = 0; I < Group.Num(); I++)
+			for (const uint32 Other : Looped)
+				if (!Placed.Contains(Other) && (Still[Group[I]]->WaitingFor.Contains(Other) || Still[Other]->WaitingFor.Contains(Group[I])))
+				{
+					Group.Add(Other);
+					Placed.Add(Other);
+				}
+		Group.Sort();
+		Deadlocks.Add(Group);
+	}
+	for (FHauler& H : Items)
+	{
+		if (!Still.Contains(H.Id))
+			continue;
+		const TArray<uint32>* Mine = Deadlocks.FindByPredicate([&H](const TArray<uint32>& G) { return G.Contains(H.Id); });
+		FString Ids;
+		const TArray<uint32>& List = Mine != nullptr ? *Mine : H.WaitingFor;
+		for (const uint32 Id : List)
+			if (Id != H.Id)
+				Ids += FString::Printf(TEXT("%s#%u"), Ids.IsEmpty() ? TEXT("") : TEXT(", "), Id);
+		if (Mine != nullptr)
+			H.Blocked = FString::Printf(TEXT("deadlocked: waiting in a loop with %s - remove or reassign one"), *Ids);
+		else
+		{
+			bool bBehind = false;
+			for (const uint32 W : H.WaitingFor)
+				bBehind |= Looped.Contains(W) || (Still.Contains(W) && Still[W]->Blocked.StartsWith(TEXT("deadlocked")));
+			if (!bBehind)
+				continue;
+			H.Blocked = FString::Printf(TEXT("stuck behind a deadlock (%s)"), *Ids);
+		}
+		H.bTrafficStatus = true;
 	}
 }
 
@@ -517,7 +758,14 @@ void FHaulerSet::Serialize(FArchive& Ar)
 					return;
 				}
 			Ids.Add(H.Id);
-			H.Path.Reset();
+			H.Route.Legs.Reset();
+			H.Along = 0;
+			H.Velocity = 0;
+			H.Held.Reset();
+			H.RequestTime = -1;
+			H.WaitingFor.Reset();
+			H.Lane = INDEX_NONE;
+			H.bTrafficStatus = false;
 			H.PathRevision = MAX_uint32;
 			H.PathFor = EHaulerTask::Count;
 			H.Blocked.Reset();

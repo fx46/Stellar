@@ -227,9 +227,9 @@ void AStructuresActor::UpdateHaulerVisuals()
 			const double T = FMath::Clamp((H.Position - Road->Start).Dot(D) / FMath::Max(D.SizeSquared(), 1e-6), 0.0, 1.0);
 			const FVector3d OnLine = Road->Start + D * T;
 			Ground = H.Position + Up * ((OnLine.Length() - H.Position.Length()) + 0.05);
-			// Pitch with the ramp: the road's direction, signed to the hauler's heading.
-			const FVector3d Dir = D.GetSafeNormal();
-			Along = Dir.Dot(H.Heading) >= 0 ? Dir : -Dir;
+			// Pitch with the ramp along the hauler's own heading (it may be turning across the road).
+			const double Slope = Road->Grade() * H.Heading.Dot(Road->Axis());
+			Along = H.Heading + Up * Slope;
 		}
 		else
 		{
@@ -250,7 +250,9 @@ void AStructuresActor::UpdateHaulerVisuals()
 				Parts->Key->SetRelativeLocation(FVector(-0.85, 0, 1.33 + Height * 0.5) * UU);
 				Parts->Key->SetRelativeScale3D(FVector(3.5, 2.2, FMath::Max(0.02f, Height)));
 			}
-			UMaterialInterface* M = H.Blocked.IsEmpty() ? LampWorking.Get() : (H.Blocked.StartsWith(TEXT("waiting")) || H.Blocked.StartsWith(TEXT("queued"))) ? LampStarved.Get() : LampDisconnected.Get();
+			// Green working, amber waiting its turn (queued, following, at a junction), red stuck (no route, deadlock).
+			const bool bWaiting = H.Blocked.StartsWith(TEXT("waiting")) || H.Blocked.StartsWith(TEXT("queued")) || H.Blocked.StartsWith(TEXT("following"));
+			UMaterialInterface* M = H.Blocked.IsEmpty() ? LampWorking.Get() : bWaiting ? LampStarved.Get() : LampDisconnected.Get();
 			if (Parts->Value->GetMaterial(0) != M)
 				Parts->Value->SetMaterial(0, M);
 		}

@@ -203,12 +203,24 @@ void AStellarHUD::DrawHUD()
 	{
 		const AStructuresActor* St = W->GetStructures();
 		TArray<FString> Lines;
+		// Milestone 2: a deadlock alert above the loops.
+		for (const TArray<uint32>& Loop : St->GetHaulers().GetDeadlocks())
+		{
+			FString Ids;
+			for (const uint32 Id : Loop)
+				Ids += FString::Printf(TEXT("%s#%u"), Ids.IsEmpty() ? TEXT("") : TEXT(", "), Id);
+			Lines.Add(FString::Printf(TEXT("DEADLOCK: haulers %s wait on each other"), *Ids));
+		}
 		for (const FHauler& Hl : St->GetHaulers().All())
 			Lines.Append(St->GetHaulers().Describe(Hl.Id, St->GetSet()));
 		float Hy = H - 60.f - 16.f * Lines.Num();
 		for (const FString& L : Lines)
-			Line(L, Wd - 420, Hy, L.StartsWith(TEXT("  no route")) ? FLinearColor(1.f, 0.45f, 0.35f)
-								 : L.StartsWith(TEXT("  waiting")) ? FLinearColor(1.f, 0.75f, 0.35f) : FLinearColor(0.8f, 0.9f, 0.8f));
+		{
+			const bool bStuck = L.StartsWith(TEXT("  no route")) || L.StartsWith(TEXT("  deadlocked")) || L.StartsWith(TEXT("  stuck")) ||
+								L.StartsWith(TEXT("DEADLOCK"));
+			const bool bWaiting = L.StartsWith(TEXT("  waiting")) || L.StartsWith(TEXT("  queued")) || L.StartsWith(TEXT("  following"));
+			Line(L, Wd - 420, Hy, bStuck ? FLinearColor(1.f, 0.45f, 0.35f) : bWaiting ? FLinearColor(1.f, 0.75f, 0.35f) : FLinearColor(0.8f, 0.9f, 0.8f));
+		}
 	}
 
 	// Toasts, above the bottom panel.

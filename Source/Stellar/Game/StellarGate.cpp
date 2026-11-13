@@ -254,7 +254,7 @@ void AStellarAutomation::BuildGate()
 	Until(TEXT("a hauler mid-trip with cargo, grading done"), 60, [this, St, P]() {
 		bool bMid = false;
 		for (const FHauler& H : St->GetHaulers().All())
-			bMid |= H.Task == EHaulerTask::ToTarget && H.Cargo.Total() > 0 && H.Path.Num() > 0 && H.PathAt > 0;
+			bMid |= H.Task == EHaulerTask::ToTarget && H.Cargo.Total() > 0 && H.Route.Legs.Num() > 0 && H.Along > 1.0;
 		return bMid && !St->IsGradingPending() && P->GetTerrain()->IsUpToDate();
 	});
 	const FString SavePath = Folder / TEXT("gate.sav");

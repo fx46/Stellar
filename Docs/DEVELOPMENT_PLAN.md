@@ -335,6 +335,9 @@ it restores production. Counts remain conserved across transfers and save/load.
 
 ### 2. Prove that designing roads is fun
 
+Started 2026-11-13: directed lanes, junction connectors, following, reservations and
+reserve-through, deadlock reports. Progress in [MILESTONE_2.md](MILESTONE_2.md).
+
 - Add road drawing, snapping, curve/ramp previews and clear cost/validity feedback.
 - Implement directed lanes, lane class restrictions, depot entrances, waiting bays
   and junction connectors. Validate width, clearance, grade and turn radius.
