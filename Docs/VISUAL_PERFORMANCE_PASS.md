@@ -252,3 +252,23 @@ missing from the ray tracing scene; static instance caching probably expects pri
 move, and pooled sections are repositioned. Registering the groups also raised an on-screen
 warning that always-resident ray tracing geometry exceeds 20 % of its 400 MiB budget (~130 MiB).
 
+### Rougher terrain field (6e2431c), quick A/B, 2026-11-12
+
+The same build with and without the terrain-forms commit, three alternating pairs, ray tracing on,
+quiet machine (median of runs, ms; settle: seconds for the terrain to go idle after the flight):
+
+| phase | without: frame / render / GPU | with: frame / render / GPU |
+|---|---|---|
+| site | 4.12 / 4.08 / 3.40 | 4.11 / 4.07 / 3.39 |
+| travel | 4.46 / 4.39 / 2.65 | 4.73 / 4.71 / 2.76 |
+| far | 3.97 / 3.94 / 2.96 | 4.05 / 4.01 / 2.96 |
+| settle | 2.22 s | 2.70 s |
+
+No cost at rest; while streaming, about +0.3 ms of render thread (more surface and sections) and
+about 0.5 s longer to catch up, from the extra noise layers sampled per voxel corner.
+
+Eight-lap trial of the combined build (784e0db: static terrain path, rougher field, milestone 1
+chain), ray tracing on, quiet machine: every check passes. Whole trial p50 / p95 / p99 4.41 / 6.15 /
+7.68 ms, worst per-stop p95 5.8 ms, memory levels off (+19 MB in the last lap), resident terrain at
+most 3,914 nodes / 3.31 M triangles (budget 4,000 / 4.5 M; the rougher field brings it closer).
+

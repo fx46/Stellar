@@ -49,8 +49,10 @@ no sound.
   segmented); `RockScatter` gathers scree where the ground rises within 20 m. Bounds stay exact
   (`Stellar.Terrain.HeightBounds`). Dunes above 3.5 m break the start site's flatness test and move
   the site, so raise them only together with `ChooseStartSite`. Still open: an authored detail
-  normal (owed per `MOODBOARD.md`); a clean timing check of the field's extra cost (tests suggest
-  10-20% more per height sample; the trial on 2026-11-12 overlapped other GPU load).
+  normal (owed per `MOODBOARD.md`); lighter streaming: measured 2026-11-12 (quick A/B against the same build
+  without it, three pairs), the rougher field costs nothing at rest, about +0.3 ms render thread while
+  flying low and fast, and the terrain takes about 0.5 s (20%) longer to settle after a flight
+  (2.2 to 2.7 s).
 - [ ] **Blocky shadow edges on mid-distance slopes** (`after_eye.png`). Measured 2026-11-11: the slopes
   are 1-3 km out (about octree level 6) and the steps match those nodes' cell size, so the faceted
   coarse mesh itself casts them. A shadow normal bias of 2-6 changed nothing. Needs denser geometry at
