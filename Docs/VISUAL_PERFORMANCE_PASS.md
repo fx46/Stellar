@@ -272,3 +272,62 @@ chain), ray tracing on, quiet machine: every check passes. Whole trial p50 / p95
 7.68 ms, worst per-stop p95 5.8 ms, memory levels off (+19 MB in the last lap), resident terrain at
 most 3,914 nodes / 3.31 M triangles (budget 4,000 / 4.5 M; the rougher field brings it closer).
 
+## Fewer terrain sections and resident nodes, 2026-11-13
+
+**What the node count was made of.** The residency budget counts the nodes in the cut (`NumNodes`),
+and that included every selected node that meshed to nothing. The height bounds are conservative, so
+around the rougher ground (6e2431c) most selected nodes "may hold" surface and are empty: at the
+eight-lap trial's worst stop, 3,917 nodes but only about 1,470 sections in use. A cut of a rough
+direction measured offline: about 4,000 selected nodes, 1,700 with triangles. Each empty node was
+also meshed again (density sampled at 33^3 corners) every time it re-entered the cut.
+
+**Empty nodes leave the cut.** A node that meshes to nothing with no edit in reach
+(`VersionIn(ReadBox) == 0`) is remembered (`FPlanetTerrain::RememberEmpty`, a bounded set) and left
+out of later cuts until an edit reaches it. Transition masks are still computed against the whole
+selection, so no neighbour's mesh changes: every tour shot has exactly the triangles it had before,
+with 20-25% fewer resident nodes at the start site (1,070 instead of 1,416 at `01_eye`).
+
+**Section buffers are filled on workers.** The job now packs each mesh into the vertex buffers'
+format (`FTerrainMeshPart`: float positions, packed tangent basis exactly as `FDynamicMeshVertex`
+packs it, colours) and fills the section's CPU-side buffers; the game thread only starts the upload
+(`SetSectionData`). Doubles (`FVector`) are gone from the upload path.
+
+**Merging coarse nodes into shared sections.** Nodes of level 3 and up (64 m and larger, 128 m away
+and farther) are drawn merged: the meshed siblings under one parent share one section, rebuilt on a
+worker from kept node meshes when one of them changes, and swapped in with the rest of the cut (no
+holes). The group's origin is its parent's corner, so the material's world-aligned texturing
+(`NodeOrigin` plus local position) is continuous. Kept meshes cost about 47 MB of CPU memory. At the
+start site: 465 sections instead of 1,022 (the per-node count with empty nodes skipped).
+`-terraingroupmin=<level>` and `-terraingrouplevels=<n>` change it; `-terraingroupmin=99` turns
+merging off.
+
+Quick A/B, three alternating pairs, ray tracing on (median of runs, ms; other sessions' builds
+interrupted some runs, marked unclean by the script; GPU times are the steadiest under that):
+
+| comparison | site frame / render / GPU | travel frame / render / GPU | far frame / render / GPU | settle |
+|---|---|---|---|---|
+| base 0009052 | 4.39 / 4.36 / 3.41 | 4.70 / 4.66 / 2.60 | 4.07 / 4.05 / 2.92 | 3.17 s |
+| merging off (empty skip, worker fill) | 4.36 / 4.31 / 3.40 | 4.61 / 4.62 / 2.60 | 3.97 / 3.94 / 2.92 | 3.39 s |
+| merging off, same binary | 4.46 / 4.43 / 3.42 | 5.05 / 5.08 / 2.60 | 4.22 / 4.20 / 2.92 | 3.46 s |
+| siblings from level 3 (default) | 4.35 / 4.30 / 3.43 | 5.11 / 5.01 / 2.57 | 4.28 / 4.25 / 2.92 | 3.44 s |
+
+Grandparent groups (up to 64 nodes) were worse: against the base, +0.2 ms GPU at the site, +0.14 at
+the far stop and +0.3 ms frame at rest, and the VSM marking overflow fired from the first frame;
+from level 6 only, still about +0.1 ms GPU in every phase. Larger bounds cull worse (frustum,
+occlusion, and per-page culling in the virtual shadow maps), so more triangles are rasterised than
+the fewer draws save. Sibling groups cost no GPU time; the frame-time differences above are within
+run-to-run noise, so the merge is a section-count change (draws, ray tracing instances, proxies),
+not a measured frame-time win on this machine. Settle times (3.1-3.5 s) did not change measurably.
+
+The VSM non-Nanite marking overflow still shows at low sun (`15_golden_hour_machines`), as in earlier
+tours. Fewer, larger non-Nanite sections do not remove it; Nanite terrain would.
+
+Eight-lap trial (sibling groups from level 3, ray tracing on): every check passes. Resident terrain at
+most 1,503 nodes / 3.31 M triangles (was 3,914 / 3.31 M: the budget of 4,000 now has wide margin),
+memory levels off (+24 MB in the last lap), process memory about 3.3 GB at the last lap (was about
+3.5 GB). Its frame times (p50 / p95 / p99 4.89 / 8.77 / 16.94 ms) and first-visit streaming times are
+not comparable: other sessions' builds and a game ran during it. One-lap trials of the base and this
+build, alternating under the same load, streamed in faster with this build at every stop (25 km 4.8
+vs 6.5 s, 120 km 2.9 vs 3.3 s, 400 km 5.3 vs 6.3 s, far side 8.7 vs 11.4 s; means of two runs each):
+empty nodes are no longer meshed again, and the game thread no longer converts vertices. A clean
+eight-lap trial for frame times is still owed.

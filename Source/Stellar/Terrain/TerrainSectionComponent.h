@@ -2,12 +2,35 @@
 
 #include "CoreMinimal.h"
 #include "Components/MeshComponent.h"
+#include "PackedNormal.h"
 #include "TerrainSectionComponent.generated.h"
 
 class FTerrainSectionRenderData;
 
-/** GPU buffers for one meshed terrain node, shared by the component and its scene proxy. */
+/** GPU buffers for a section (one node, or a group of nodes), shared by the component and its scene proxy. */
 using FTerrainSectionDataPtr = TSharedPtr<FTerrainSectionRenderData, ESPMode::ThreadSafe>;
+
+/**
+ * A meshed node as its section's vertex buffers hold it: positions in Unreal units relative to the
+ * node's minimum corner, the packed tangent basis, colours, triangles. Compact (about 24 bytes a
+ * vertex plus indices), so the nodes of a merged group can be kept to rebuild it when one changes.
+ */
+struct FTerrainMeshPart
+{
+	TArray<FVector3f> Positions;
+	TArray<FPackedNormal> TangentX;
+	TArray<FPackedNormal> TangentZ;
+	TArray<FColor> Colors;
+	TArray<int32> Indices;
+
+	/** From node-local metres and unit normals (what the mesher produces). */
+	static TSharedPtr<FTerrainMeshPart, ESPMode::ThreadSafe> FromMesh(TArray<FVector3f>&& Vertices, const TArray<FVector3f>& Normals,
+		TArray<FColor>&& Colors, TArray<int32>&& Indices, float UnitsPerMeter);
+
+	int32 NumTriangles() const { return Indices.Num() / 3; }
+	SIZE_T GetAllocatedSize() const;
+};
+using FTerrainMeshPartPtr = TSharedPtr<FTerrainMeshPart, ESPMode::ThreadSafe>;
 
 /**
  * One terrain section (an octree node's mesh) drawn through the engine's static mesh path.
@@ -31,11 +54,14 @@ class STELLAR_API UTerrainSectionComponent : public UMeshComponent
 public:
 	UTerrainSectionComponent(const FObjectInitializer& ObjectInitializer);
 
-	/** Builds GPU buffers for a node-local mesh (Unreal units). Starts the upload on the render thread. */
-	static FTerrainSectionDataPtr BuildRenderData(TArray<FVector>&& Vertices, TArray<FVector>&& Normals, TArray<FColor>&& Colors,
-		TArray<int32>&& Indices);
+	/**
+	 * Fills one section's buffers (CPU side only; any thread) from parts, each placed at its offset
+	 * (Unreal units) from the section's origin. Null when the parts hold no triangles. The upload
+	 * starts when the data is given to a component (SetSectionData, game thread).
+	 */
+	static FTerrainSectionDataPtr BuildRenderData(TConstArrayView<const FTerrainMeshPart*> Parts, TConstArrayView<FVector3f> Offsets);
 
-	/** Use this mesh (null clears it). The proxy is rebuilt the next time the component is shown. */
+	/** Use this mesh (null clears it); starts its upload if needed. The proxy is rebuilt the next time the component is shown. */
 	void SetSectionData(FTerrainSectionDataPtr InData);
 	bool HasSectionData() const { return Data.IsValid(); }
 	int32 NumTriangles() const;
