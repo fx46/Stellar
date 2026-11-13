@@ -46,7 +46,11 @@ struct FHeightLayers
 	/** The valley's own cut (negative), on top of what it removes from mountains and hills. */
 	double ValleyCut = 0;
 	double Outcrop = 0, Mesa = 0, Spire = 0, Fine = 0;
-	double Total() const { return Basin + Escarp + Mountains + Hills + Detail + ValleyCut + Outcrop + Mesa + Spire + Fine; }
+	/** Crags and gullies on mountain flanks (hundreds of metres; positive ribs, negative gullies). */
+	double Crags = 0;
+	/** Wind-shaped dunes on sandy plains: gentle windward slopes, steep lee faces, crisp crests. */
+	double Dunes = 0;
+	double Total() const { return Basin + Escarp + Mountains + Hills + Detail + ValleyCut + Outcrop + Mesa + Spire + Fine + Crags + Dunes; }
 };
 
 /** Rock types the terrain is made of (milestone 0 step 3: a first material-layer model). */

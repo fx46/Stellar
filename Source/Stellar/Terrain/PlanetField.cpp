@@ -116,6 +116,58 @@ namespace
 
 	/** An increasing function over an interval. */
 	template <typename Fn> FRange Up(FRange V, Fn&& F) { return { F(V.Lo), F(V.Hi) }; }
+
+	/** Strata steps: within each Step of height a short tread, then a steep riser (continuous and
+	 * strictly increasing, so bounds map through it), blended with the smooth height so slopes keep
+	 * some grade. Never raises: the stepped height is at or below the smooth one. */
+	double Terrace(double H, double Step, double Weight = 0.55, double Offset = 0)
+	{
+		const double V = (H + Offset) / Step, K = FMath::FloorToDouble(V), T = V - K;
+		const double Stepped = Step * (K + 0.25 * T + 0.75 * SmoothStep(0.65, 1.0, T)) - Offset;
+		return H + Weight * (Stepped - H);
+	}
+
+	/** Bounds of Terrace over ranges of height, weight and offset. Increasing in H; the stepped
+	 * height lies at or below the smooth one, so a larger weight only lowers it; the offset moves
+	 * where the steps fall, by less than its own range. */
+	FRange TerraceRange(FRange H, double Step, FRange Weight, FRange Offset)
+	{
+		const double Lo = FMath::Min(Terrace(H.Lo, Step, Weight.Hi, Offset.Lo), Terrace(H.Lo, Step, Weight.Hi, Offset.Hi));
+		const double Hi = FMath::Max(Terrace(H.Hi, Step, Weight.Lo, Offset.Lo), Terrace(H.Hi, Step, Weight.Lo, Offset.Hi));
+		// Between the sampled offsets the steps shift: never below the smooth height minus a step's
+		// weighted drop, never above the smooth height.
+		return { FMath::Min(Lo, H.Lo - Weight.Hi * Step), FMath::Max(Hi, H.Hi) };
+	}
+
+	// Dunes: crest lines across a fixed wind direction (the planet-frame dot product gives a
+	// phase that runs along the surface almost everywhere), bent by the hills' field over
+	// kilometres and wobbled by the ground detail over a hundred metres.
+	const FVector3d DuneWind = FVector3d(0.62, -0.48, 0.62).GetSafeNormal();
+	constexpr double DuneWavelength = 90.0, DuneAmplitude = 3.5, DuneWobble = 0.8, DuneBend = 2.5, DuneSweep = 6.0;
+
+	/** Crests rise and fall along their length (segments, saddles) with the ground detail field. */
+	double DuneSegment(double DetailField) { return SmoothStep(-0.35, 0.25, DetailField); }
+
+	/** One dune across a wavelength (phase in [0, 1)): a long gentle windward rise to the crest at
+	 * 0.8, then a short steep lee face. 0 in the troughs, 1 on crests. */
+	double DuneProfile(double S) { return S < 0.8 ? SmoothStep(0.0, 0.8, S) : 1.0 - SmoothStep(0.8, 1.0, S); }
+
+	/** The profile's range over a phase interval: rising to each crest (k + 0.8), falling to each
+	 * trough (k + 1). */
+	FRange DuneProfileRange(FRange Phase)
+	{
+		if (Phase.Hi - Phase.Lo >= 1.0)
+			return { 0.0, 1.0 };
+		const double Base = FMath::FloorToDouble(Phase.Lo);
+		const double A = Phase.Lo - Base, B = Phase.Hi - Base; // A in [0, 1), B < A + 1 < 2
+		const double PA = DuneProfile(A), PB = DuneProfile(B - FMath::FloorToDouble(B));
+		double Lo = FMath::Min(PA, PB), Hi = FMath::Max(PA, PB);
+		if ((A <= 0.8 && B >= 0.8) || B >= 1.8)
+			Hi = 1.0;
+		if (B >= 1.0)
+			Lo = 0.0;
+		return { Lo, Hi };
+	}
 }
 
 FHeightLayers FPlanetField::Layers(double X, double Y, double Z) const
@@ -128,7 +180,7 @@ FHeightLayers FPlanetField::Layers(double X, double Y, double Z) const
 	// Escarpments: a step of ~450 m where a 25 km field crosses a level - long cliff lines
 	// between plateau and plain.
 	const double E = Fbm(X, Y, Z, 1.0 / 25000, 3, 1);
-	L.Escarp = 450 * SmoothStep(0.10, 0.16, E);
+	L.Escarp = Terrace(450 * SmoothStep(0.10, 0.16, E), 60);
 	// Valleys: where a 9 km field crosses zero, a flat floor ~200 m wide inside walls ~800 m
 	// apart. They cut through ranges (taking most of the mountain away: passes), and through the
 	// plain as 60 m canyons - routes between regions.
@@ -137,23 +189,49 @@ FHeightLayers FPlanetField::Layers(double X, double Y, double Z) const
 	// of the plain with sharp tops.
 	L.RangeMask = SmoothStep(0.02, 0.32, Fbm(X, Y, Z, 1.0 / 45000, 3, 2));
 	const double Ridge = L.RangeMask > 0 ? Ridged(X, Y, Z, 1.0 / 14000, 6, 3) : 0;
-	L.Mountains = L.RangeMask * Ridge * Ridge * 3900 * (1 - 0.8 * L.Valley);
+	// The mountain's height as a fraction of its 3.9 km, stepped into strata ~45 m thick so flanks
+	// read as banded ledges (board image 14) rather than smooth domes.
+	const double MountainShape = L.RangeMask * Ridge * Ridge * (1 - 0.8 * L.Valley);
+	// Strata only in the ranges' cores (not the foothills, where steps read as a staircase), their
+	// levels warped by a few tens of metres over kilometres, as tilted beds would.
+	const double StrataWeight = 0.6 * SmoothStep(0.3, 0.8, L.RangeMask);
+	const double StrataWarp = StrataWeight > 0 ? 30 * Noise.Sample(X * (1.0 / 1800), Y * (1.0 / 1800), Z * (1.0 / 1800), 15 * 16) : 0;
+	L.Mountains = Terrace(MountainShape * 3900, 45, StrataWeight, StrataWarp);
+	// Crags and gullies: a finer ridged field on the flanks, in proportion to how high the
+	// mountain stands there - rock ribs and eroded channels a few hundred metres apart.
+	if (MountainShape > 0)
+	{
+		const double Crag = Ridged(X, Y, Z, 1.0 / 900, 3, 14);
+		L.Crags = 150 * MountainShape * (Crag * Crag - 0.35);
+	}
 	L.ValleyCut = -60 * L.Valley * (0.4 + 0.6 * L.RangeMask);
 	// Hills, stronger in the ranges' foothills, softened in valleys.
-	L.Hills = Fbm(X, Y, Z, 1.0 / 2600, 3, 4) * 140 * (0.35 + 0.65 * L.RangeMask) * (1 - 0.6 * L.Valley);
+	const double HillField = Fbm(X, Y, Z, 1.0 / 2600, 3, 4);
+	L.Hills = HillField * 140 * (0.35 + 0.65 * L.RangeMask) * (1 - 0.6 * L.Valley);
 	// Landmarks, rare by construction (high thresholds on smooth fields): flat-topped mesas a
 	// few kilometres across with ~60 degree cliffs, and fields of needle spires.
-	L.Mesa = 450 * SmoothStep(0.60, 0.64, Fbm(X, Y, Z, 1.0 / 9000, 2, 11));
+	L.Mesa = Terrace(450 * SmoothStep(0.60, 0.64, Fbm(X, Y, Z, 1.0 / 9000, 2, 11)), 70);
 	L.Spire = 260 * SmoothStep(0.70, 0.80, Noise.Sample(X * (1.0 / 1600), Y * (1.0 / 1600), Z * (1.0 / 1600), 12 * 16))
 		* SmoothStep(0.55, 0.75, Noise.Sample(X * (1.0 / 30000), Y * (1.0 / 30000), Z * (1.0 / 30000), 13 * 16));
 	// Rock outcrops, clustered in some regions and kept off valley floors: 15 m tors with steep
 	// sides, tens of metres across.
-	const double Cluster = SmoothStep(0.05, 0.35, Fbm(X, Y, Z, 1.0 / 6000, 2, 8));
+	const double ClusterField = Fbm(X, Y, Z, 1.0 / 6000, 2, 8);
+	const double Cluster = SmoothStep(0.05, 0.35, ClusterField);
 	const double Tor = SmoothStep(0.30, 0.50, Fbm(X, Y, Z, 1.0 / 150, 2, 9));
 	L.Outcrop = 16 * Cluster * Tor * Tor * (1 - L.Valley);
 	// Ground detail: what you walk over, down to a roughness the 0.25 m cells resolve.
-	L.Detail = Fbm(X, Y, Z, 1.0 / 140, 3, 5) * 3.0 + Fbm(X, Y, Z, 1.0 / 19, 2, 6) * 0.45;
+	const double DetailField = Fbm(X, Y, Z, 1.0 / 140, 3, 5);
+	// Dunes on the sandy plain: away from ranges, valleys and the rocky outcrop regions. Where
+	// they lie, they replace half of the round detail mounds.
+	const double Sand = (1 - L.RangeMask) * (1 - L.Valley) * (1 - SmoothStep(0.1, 0.4, ClusterField));
+	L.Detail = DetailField * 3.0 * (1 - 0.5 * Sand) + Fbm(X, Y, Z, 1.0 / 19, 2, 6) * 0.45;
 	L.Fine = Fbm(X, Y, Z, 1.0 / 4.5, 2, 10) * 0.12;
+	if (Sand > 0)
+	{
+		const double Phase = (X * DuneWind.X + Y * DuneWind.Y + Z * DuneWind.Z) / DuneWavelength + DuneWobble * DetailField + DuneBend * HillField
+			+ DuneSweep * ClusterField;
+		L.Dunes = DuneAmplitude * Sand * DuneSegment(DetailField) * DuneProfile(Phase - FMath::FloorToDouble(Phase));
+	}
 	return L;
 }
 
@@ -164,30 +242,55 @@ FRange FPlanetField::HeightRange(double X, double Y, double Z, double Reach) con
 	const FRange C = FbmRange(X, Y, Z, 1.0 / 70000, 4, 0, Reach);
 	const FRange Basin = Scale(BasinShape(C), 700);
 	const FRange E = FbmRange(X, Y, Z, 1.0 / 25000, 3, 1, Reach);
-	const FRange Escarp = Up(E, [](double V) { return 450 * SmoothStep(0.10, 0.16, V); });
+	const FRange Escarp = Up(E, [](double V) { return Terrace(450 * SmoothStep(0.10, 0.16, V), 60); });
 	const FRange AbsV = Abs(FbmRange(X, Y, Z, 1.0 / 9000, 3, 7, Reach));
 	const FRange Valley = { ValleyProfile(AbsV.Hi), ValleyProfile(AbsV.Lo) };
 	const FRange M = FbmRange(X, Y, Z, 1.0 / 45000, 3, 2, Reach);
 	const FRange Mask = Up(M, [](double V) { return SmoothStep(0.02, 0.32, V); });
 	const FRange Ridge = Mask.Hi > 0 ? RidgedRange(X, Y, Z, 1.0 / 14000, 6, 3, Reach) : FRange{ 0.0, 0.0 };
 	// Every factor here is non-negative, so bounds multiply.
-	const FRange Mountains = { Mask.Lo * Ridge.Lo * Ridge.Lo * 3900 * (1 - 0.8 * Valley.Hi), Mask.Hi * Ridge.Hi * Ridge.Hi * 3900 * (1 - 0.8 * Valley.Lo) };
+	const FRange Shape = { Mask.Lo * Ridge.Lo * Ridge.Lo * (1 - 0.8 * Valley.Hi), Mask.Hi * Ridge.Hi * Ridge.Hi * (1 - 0.8 * Valley.Lo) };
+	const FRange StrataWeight = { 0.6 * SmoothStep(0.3, 0.8, Mask.Lo), 0.6 * SmoothStep(0.3, 0.8, Mask.Hi) };
+	const FRange StrataWarp = StrataWeight.Hi > 0 ? Scale(OctaveRange(X, Y, Z, 1.0 / 1800, 15 * 16, Reach), 30) : FRange{ 0.0, 0.0 };
+	const FRange Mountains = TerraceRange({ Shape.Lo * 3900, Shape.Hi * 3900 }, 45, StrataWeight, StrataWarp);
+	FRange Crags = { 0.0, 0.0 };
+	if (Shape.Hi > 0)
+	{
+		const FRange Crag = RidgedRange(X, Y, Z, 1.0 / 900, 3, 14, Reach); // in [0, 1]: squaring keeps order
+		Crags = Scale(Product(Shape, { Crag.Lo * Crag.Lo - 0.35, Crag.Hi * Crag.Hi - 0.35 }), 150);
+	}
 	const FRange ValleyCut = { -60 * Valley.Hi * (0.4 + 0.6 * Mask.Hi), -60 * Valley.Lo * (0.4 + 0.6 * Mask.Lo) };
-	const FRange HillShape = Product(FbmRange(X, Y, Z, 1.0 / 2600, 3, 4, Reach), { 0.35 + 0.65 * Mask.Lo, 0.35 + 0.65 * Mask.Hi });
+	const FRange HillField = FbmRange(X, Y, Z, 1.0 / 2600, 3, 4, Reach);
+	const FRange HillShape = Product(HillField, { 0.35 + 0.65 * Mask.Lo, 0.35 + 0.65 * Mask.Hi });
 	const FRange Hills = Scale(Product(HillShape, { 1 - 0.6 * Valley.Hi, 1 - 0.6 * Valley.Lo }), 140);
-	const FRange Mesa = Up(FbmRange(X, Y, Z, 1.0 / 9000, 2, 11, Reach), [](double V) { return 450 * SmoothStep(0.60, 0.64, V); });
+	const FRange Mesa = Up(FbmRange(X, Y, Z, 1.0 / 9000, 2, 11, Reach), [](double V) { return Terrace(450 * SmoothStep(0.60, 0.64, V), 70); });
 	const FRange SpireA = Up(OctaveRange(X, Y, Z, 1.0 / 1600, 12 * 16, Reach), [](double V) { return SmoothStep(0.70, 0.80, V); });
 	const FRange SpireB = Up(OctaveRange(X, Y, Z, 1.0 / 30000, 13 * 16, Reach), [](double V) { return SmoothStep(0.55, 0.75, V); });
 	const FRange Spire = { 260 * SpireA.Lo * SpireB.Lo, 260 * SpireA.Hi * SpireB.Hi };
-	const FRange Cluster = Up(FbmRange(X, Y, Z, 1.0 / 6000, 2, 8, Reach), [](double V) { return SmoothStep(0.05, 0.35, V); });
+	const FRange ClusterField = FbmRange(X, Y, Z, 1.0 / 6000, 2, 8, Reach);
+	const FRange Cluster = Up(ClusterField, [](double V) { return SmoothStep(0.05, 0.35, V); });
 	const FRange Tor = Up(FbmRange(X, Y, Z, 1.0 / 150, 2, 9, Reach), [](double V) { return SmoothStep(0.30, 0.50, V); });
 	const FRange Outcrop = { 16 * Cluster.Lo * Tor.Lo * Tor.Lo * (1 - Valley.Hi), 16 * Cluster.Hi * Tor.Hi * Tor.Hi * (1 - Valley.Lo) };
-	const FRange D1 = Scale(FbmRange(X, Y, Z, 1.0 / 140, 3, 5, Reach), 3.0);
+	const FRange DetailField = FbmRange(X, Y, Z, 1.0 / 140, 3, 5, Reach);
 	const FRange D2 = Scale(FbmRange(X, Y, Z, 1.0 / 19, 2, 6, Reach), 0.45);
 	const FRange Fine = Scale(FbmRange(X, Y, Z, 1.0 / 4.5, 2, 10, Reach), 0.12);
+	// Dunes: sand cover times the profile over every phase the reach can see. The planet-frame dot
+	// product moves at most Reach / wavelength; the wobble and bend fields by their own ranges.
+	FRange Dunes = { 0.0, 0.0 };
+	const FRange Sand = { (1 - Mask.Hi) * (1 - Valley.Hi) * (1 - SmoothStep(0.1, 0.4, ClusterField.Hi)),
+	                      (1 - Mask.Lo) * (1 - Valley.Lo) * (1 - SmoothStep(0.1, 0.4, ClusterField.Lo)) };
+	const FRange D1 = Scale(Product(DetailField, { 1 - 0.5 * Sand.Hi, 1 - 0.5 * Sand.Lo }), 3.0);
+	if (Sand.Hi > 0)
+	{
+		const double Along = (X * DuneWind.X + Y * DuneWind.Y + Z * DuneWind.Z) / DuneWavelength;
+		const FRange Phase = { Along - Reach / DuneWavelength + DuneWobble * DetailField.Lo + DuneBend * HillField.Lo + DuneSweep * ClusterField.Lo,
+		                       Along + Reach / DuneWavelength + DuneWobble * DetailField.Hi + DuneBend * HillField.Hi + DuneSweep * ClusterField.Hi };
+		const FRange Segment = { DuneSegment(DetailField.Lo), DuneSegment(DetailField.Hi) };
+		Dunes = Scale(Product(Product(Sand, Segment), DuneProfileRange(Phase)), DuneAmplitude);
+	}
 	// A millimetre for rounding: the exact sum is computed in another order.
-	return { Basin.Lo + Escarp.Lo + Mountains.Lo + ValleyCut.Lo + Hills.Lo + Mesa.Lo + Spire.Lo + Outcrop.Lo + D1.Lo + D2.Lo + Fine.Lo - 1e-3,
-	         Basin.Hi + Escarp.Hi + Mountains.Hi + ValleyCut.Hi + Hills.Hi + Mesa.Hi + Spire.Hi + Outcrop.Hi + D1.Hi + D2.Hi + Fine.Hi + 1e-3 };
+	return { Basin.Lo + Escarp.Lo + Mountains.Lo + ValleyCut.Lo + Hills.Lo + Mesa.Lo + Spire.Lo + Outcrop.Lo + D1.Lo + D2.Lo + Fine.Lo + Crags.Lo + Dunes.Lo - 1e-3,
+	         Basin.Hi + Escarp.Hi + Mountains.Hi + ValleyCut.Hi + Hills.Hi + Mesa.Hi + Spire.Hi + Outcrop.Hi + D1.Hi + D2.Hi + Fine.Hi + Crags.Hi + Dunes.Hi + 1e-3 };
 }
 
 FRange FPlanetField::OctaveRange(double X, double Y, double Z, double Freq, int32 Index, double Reach) const

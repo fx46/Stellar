@@ -200,13 +200,26 @@ ARockScatter::FTileResult ARockScatter::PlaceTile(const FIntVector &Key, uint64 
 	const FHeightLayers L = T.Field.Layers(MidUp.X * T.Field.GetRadius(), MidUp.Y * T.Field.GetRadius(), MidUp.Z * T.Field.GetRadius());
 	// More and bigger rock near outcrops and in the ranges' foothills; a scatter everywhere else.
 	const double Rocky = FMath::Clamp(L.Outcrop / 6.0 + L.RangeMask, 0.0, 1.0);
-	const int32 Count = 7 + Rng.RandRange(0, 6) + int32(Rocky * 22);
+	// Scree: rock that fell and gathered at the foot of a slope - where the ground rises steeply
+	// within 20 m of the tile, there are more stones and boulders, and they may lie on the apron's
+	// own grade.
+	double Rise = 0;
+	{
+		const double Rr = T.Field.GetRadius(), H0 = L.Total();
+		const FVector3d Side = (FMath::Abs(MidUp.Z) < .9 ? FVector3d(0, 0, 1) : FVector3d(1, 0, 0)).Cross(MidUp).GetSafeNormal();
+		const FVector3d Fore = MidUp.Cross(Side);
+		for (const FVector3d &D : {Side, -Side, Fore, -Fore})
+			Rise = FMath::Max(Rise, T.Field.Height((MidUp * Rr + D * 20.0).GetSafeNormal()) - H0);
+	}
+	const double Scree = FMath::Clamp((Rise - 3.0) / 15.0, 0.0, 1.0);
+	const int32 Count = 7 + Rng.RandRange(0, 6) + int32(Rocky * 22) + int32(Scree * 30);
 
 	for (int32 I = 0; I < Count; I++)
 	{
 		const FVector3d Try = Origin + FVector3d(Rng.FRand(), Rng.FRand(), Rng.FRand()) * TileSize;
 		const double Kind = Rng.FRand();
-		const double Size = Kind < 0.7 ? Rng.FRandRange(0.12, 0.4) : Kind < 0.95 - Rocky * 0.1 ? Rng.FRandRange(0.4, 1.0) : Rng.FRandRange(1.2, 2.8);
+		const double Size = Kind < 0.7 - Scree * 0.25 ? Rng.FRandRange(0.12, 0.4)
+			: Kind < 0.95 - Rocky * 0.1 - Scree * 0.1 ? Rng.FRandRange(0.4, 1.0) : Rng.FRandRange(1.2, 2.8);
 		const FVector3d Up = Try.GetSafeNormal();
 		FVector3d Hit;
 		if (!T.Trace(Try + Up * 30.0, -Up, 60.0, Edits, Hit))
@@ -216,7 +229,7 @@ ARockScatter::FTileResult ARockScatter::PlaceTile(const FIntVector &Key, uint64 
 					   int32(FMath::FloorToDouble(Hit.Z / TileSize))) != Key)
 			continue;
 		const FVector3d N = T.Normal(Hit, Edits, 0.5);
-		if (N.Dot(Up) < 0.8)
+		if (N.Dot(Up) < 0.8 - Scree * 0.15)
 			continue;
 		if (Edits != nullptr && !Edits->IsEmpty() && Edits->Touches(FBox3d(Hit, Hit).ExpandBy(Size + 1.0)))
 			continue;

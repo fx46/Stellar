@@ -42,9 +42,15 @@ no sound.
   `visual_pass/fog_*.png`. Still open: height fog is planar in world Z, so the haze only exists within
   about 6-20 km of the start site; anywhere else needs a fog that follows the planet (rebasing the
   world so the camera's up is +Z, or a custom volumetric material). Dust storms not done.
-- [ ] **Terrain close-up.** Dunes and mountains read as smooth blobs (`visual_pass/after_eye.png`).
-  Add erosion and terracing to the field, scree at slope bases, and an authored detail normal
-  (already owed per `MOODBOARD.md`).
+- [ ] **Terrain close-up.** Partly done 2026-11-12 (`visual_pass/terrain_*.png`): `FPlanetField` adds
+  crags and gullies on mountain flanks (a 900 m ridged field scaled by the mountain's height),
+  warped ~45 m strata terraces in the ranges' cores, terraced mesas and escarpments, and wind-shaped
+  dunes on the sandy plain (3.5 m, ~90 m apart, windward slope and steep lee face, sinuous and
+  segmented); `RockScatter` gathers scree where the ground rises within 20 m. Bounds stay exact
+  (`Stellar.Terrain.HeightBounds`). Dunes above 3.5 m break the start site's flatness test and move
+  the site, so raise them only together with `ChooseStartSite`. Still open: an authored detail
+  normal (owed per `MOODBOARD.md`); a clean timing check of the field's extra cost (tests suggest
+  10-20% more per height sample; the trial on 2026-11-12 overlapped other GPU load).
 - [ ] **Blocky shadow edges on mid-distance slopes** (`after_eye.png`). Measured 2026-11-11: the slopes
   are 1-3 km out (about octree level 6) and the steps match those nodes' cell size, so the faceted
   coarse mesh itself casts them. A shadow normal bias of 2-6 changed nothing. Needs denser geometry at
