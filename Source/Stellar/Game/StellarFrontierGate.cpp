@@ -42,6 +42,38 @@ void AStellarAutomation::BuildFrontierGate()
 	};
 	FString Only;
 	FParse::Value(FCommandLine::Get(), TEXT("-frontierview="), Only);
+	if (Only == TEXT("interface"))
+	{
+		// Normal gameplay overlays, kept separate from the clean art/performance captures.
+		P->SetCleanCapture(false);
+		P->GetWorld()->GetFirstPlayerController()->ConsoleCommand(TEXT("showhud 1"));
+		Steps.Add(Do([F, St]() { F->SetEnabled(true); St->SetSimulationSpeed(6); }));
+		Steps.Add([this, F](double) { return F->GetState().Advance >= 1.75 || StepTime > 30; });
+		Steps.Add(Do([St]() { St->SetSimulationSpeed(1); }));
+		View(TEXT("hud_01_walking"), [P, F, W]()
+		{
+			W->SetSun(36, 300);
+			const FVector3d Ground = F->At(-14, -17, 0);
+			P->DirectWalk(Ground, (F->At(7, 0, 6) - Ground).GetSafeNormal(), 9);
+		});
+		View(TEXT("hud_02_planning"), [P, W]()
+		{
+			P->DirectPlanning(W->GetTestSite().At(-8, -45, 0), 210, -53, W->SiteForward);
+			if (auto* Build = P->FindComponentByClass<UAstronautBuildTool>())
+				for (const auto& S : W->GetStructures()->GetSet().All())
+					if (S.Type == EStructureType::Refinery) { Build->Selected = S.Id; break; }
+		});
+		View(TEXT("hud_03_construction"), [P]()
+		{
+			if (auto* Build = P->FindComponentByClass<UAstronautBuildTool>())
+			{
+				Build->Selected = 0;
+				Build->bBuildMode = true;
+				Build->BuildType = EStructureType::Refinery;
+			}
+		});
+		return;
+	}
 	if (!Only.IsEmpty())
 	{
 		if (Only == TEXT("overview"))

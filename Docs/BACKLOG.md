@@ -6,6 +6,8 @@ The visual target still needs continued comparison with the references. Preserve
 
 Construction/traffic corrections in this slice: occupied-road removal is refused without refund; occupied loading-bay spawns are refused without charging; loaded/replanned crossing occupants reclaim their node before approaching traffic. A replacement depot can reconnect at a drill's missing physical chute.
 
+HUD follow-up: [readable instruments and responsive layout](HUD_READABILITY_PASS.md) now separate status, excavation, selection, stock and fleet panels. Item readouts are paged, expensive summaries refresh at 4 Hz, and unchanged text layout is cached. The interface still uses the native canvas; UMG, rebindable input and new planning port/link overlays remain open.
+
 The historical audit below remains for provenance; its unchecked entries are not an authoritative statement of current implementation.
 
 

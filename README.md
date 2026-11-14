@@ -52,6 +52,8 @@ changing it (`STELLAR_AUDIO_ONLY=SW_Wind,...` limits it to some of the sounds).
 & "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "$PWD\Stellar.uproject" -run=pythonscript -script="$PWD\Scripts\build_audio.py" -unattended -nosplash -nullrhi
 ```
 
+The [HUD readability pass](Docs/HUD_READABILITY_PASS.md) records the walking/planning interface and compact-layout checks.
+
 ## Controls
 
 | Input | Action |
@@ -76,10 +78,12 @@ changing it (`STELLAR_AUDIO_ONLY=SW_Wind,...` limits it to some of the sounds).
 | F | Development free camera; speed follows altitude, wheel boosts. F again drops you to the ground below (fast travel) |
 | Home | Back to the start site |
 | Ctrl+S / Ctrl+L | Save / load (`Saved/SaveGames/stellar_save.bin`, previous kept as `.bak`): player, pockets, edits, structures, factory buffers (older saves with water still load; the water is ignored) |
-| P | Performance: frame p50/p95/p99, terrain nodes/triangles/edits, meshing, structures, rocks, memory |
+| P | Performance: frame p50/p95/p99, terrain nodes/triangles/edits, selection/meshing, memory |
 | Ctrl+1 / Ctrl+2 | Wireframe / freeze LOD |
 | [ / ] (Shift: turn) | Lower / raise the light; with Shift, move it around the horizon |
-| H | Hide key hints |
+| H | Toggle the full field-control guide (starts collapsed; context controls stay in the footer) |
+| PgUp / PgDn | Page pockets and site-stock readouts when they span multiple pages |
+| K | Pause / resume the excavation-frontier drill |
 | Esc | Release the mouse (click to recapture) |
 
 ## What is ported

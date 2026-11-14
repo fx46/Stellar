@@ -5,281 +5,368 @@
 #include "Game/Structures.h"
 #include "Game/Factory.h"
 #include "Terrain/PlanetTerrainActor.h"
-
 #include "Terrain/RockScatter.h"
 #include "Engine/Canvas.h"
 #include "Engine/Engine.h"
-#include "Engine/Font.h"
 #include "GameFramework/PlayerController.h"
+#include "InputCoreTypes.h"
 #include "HAL/PlatformMemory.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "ProfilingDebugging/CpuProfilerTrace.h"
 
 namespace
 {
+	const FLinearColor Warm(.84f, .63f, .32f), Cool(.37f, .72f, .74f), Muted(.48f, .59f, .60f),
+		Ink(.86f, .89f, .86f), Warning(1.f, .48f, .28f);
+
 	FString Distance(double Metres)
 	{
 		return FMath::Abs(Metres) >= 1000 ? FString::Printf(TEXT("%.1f km"), Metres / 1000) : FString::Printf(TEXT("%.1f m"), Metres);
 	}
 
-	/** Where the pockets panel (and, in the planning view, the site stock below it) ends: drawn at
-	 * the top right from y = 16, one 16 px line per entry plus a header. */
-	float PocketsPanelBottom(const AAstronautPawn* P, const AStellarWorld* W, EViewMode Mode)
+	TArray<FStellarHudRow> InventoryRows(const FInventory& I)
 	{
-		float Bottom = 16.f + 16.f * (1 + P->GetInventory().Contents().Num());
-		if (Mode == EViewMode::Planning && W != nullptr)
-			Bottom += 8.f + 16.f * (1 + W->GetStructures()->SiteStock().Contents().Num());
-		return Bottom;
+		TArray<EItemType> Types;
+		I.Contents().GetKeys(Types);
+		Types.Sort([](EItemType A, EItemType B) { return uint8(A) < uint8(B); });
+		TArray<FStellarHudRow> Out;
+		for (EItemType Item : Types)
+			Out.Add({FString::Printf(TEXT("%4d   %s"), I.Count(Item), Items::NameOf(Item)), Ink});
+		if (Out.IsEmpty()) Out.Add({TEXT("Empty"), Muted});
+		return Out;
 	}
 }
 
-void AStellarHUD::Line(const FString& Text, float X, float& Y, const FLinearColor& Color, float Scale)
+void AStellarHUD::Label(const FString& Text, float X, float Y, const FLinearColor& Color, float Scale)
 {
-	UFont* Font = GEngine->GetSmallFont();
-	// A dark offset copy keeps text readable over bright sky and pale rock.
-	Canvas->SetDrawColor(FColor(0, 0, 0, 180));
-	Canvas->DrawText(Font, Text, X + 1, Y + 1, Scale, Scale);
+	const float FontScale = UiScale * Scale * 1.1f;
+	Canvas->SetDrawColor(FColor(0, 0, 0, 160));
+	Canvas->DrawText(GEngine->GetSmallFont(), Text, X + 1, Y + 1, FontScale, FontScale);
 	Canvas->SetDrawColor(Color.ToFColor(true));
-	Canvas->DrawText(Font, Text, X, Y, Scale, Scale);
-	Y += 16.f * Scale;
+	Canvas->DrawText(GEngine->GetSmallFont(), Text, X, Y, FontScale, FontScale);
+}
+
+TArray<FString> AStellarHUD::Wrap(const FString& Text, float Width, float Scale) const
+{
+	TArray<FString> Lines, Words;
+	Text.ParseIntoArrayWS(Words);
+	FString Line;
+	auto Fits = [&](const FString& S)
+	{
+		float W = 0, H = 0;
+		Canvas->StrLen(GEngine->GetSmallFont(), S, W, H);
+		return W * UiScale * Scale * 1.1f <= Width;
+	};
+	for (const FString& Word : Words)
+	{
+		const FString Next = Line + Word;
+		if (!Line.IsEmpty() && !Fits(Next)) { Lines.Add(Line.TrimEnd()); Line.Empty(); }
+		if (Fits(Word)) { Line += Word + TEXT(" "); continue; }
+		// Also split unbroken identifiers, rather than drawing outside a card.
+		for (TCHAR Ch : Word)
+		{
+			if (!Line.IsEmpty() && !Fits(Line + FString::Chr(Ch))) { Lines.Add(Line); Line.Empty(); }
+			Line.AppendChar(Ch);
+		}
+		Line += TEXT(" ");
+	}
+	if (!Line.IsEmpty()) Lines.Add(Line.TrimEnd());
+	return Lines;
+}
+
+float AStellarHUD::Card(const FString& Title, float X, float Y, float Width, const TArray<FStellarHudRow>& Rows,
+	const FLinearColor& Accent, int32 MaxLines)
+{
+	if (!CardLayouts.IsValidIndex(CardAt)) CardLayouts.AddDefaulted();
+	auto& Layout = CardLayouts[CardAt++];
+	bool Same = Layout.Width == Width && Layout.Scale == UiScale && Layout.MaxLines == MaxLines && Layout.Source.Num() == Rows.Num();
+	for (int32 I = 0; Same && I < Rows.Num(); ++I)
+		Same = Layout.Source[I].Text == Rows[I].Text && Layout.Source[I].Color == Rows[I].Color;
+	if (!Same)
+	{
+		Layout.Source = Rows;
+		Layout.Width = Width; Layout.Scale = UiScale; Layout.MaxLines = MaxLines;
+		Layout.Lines.Reset();
+		for (const auto& Row : Rows)
+			for (const auto& Line : Wrap(Row.Text, Width - 28 * UiScale, 1.f))
+				Layout.Lines.Add({Line, Row.Color});
+		if (Layout.Lines.Num() > MaxLines)
+		{
+			const int32 Hidden = Layout.Lines.Num() - MaxLines + 1;
+			Layout.Lines.SetNum(MaxLines);
+			Layout.Lines.Last() = {FString::Printf(TEXT("+ %d additional lines"), Hidden), Muted};
+		}
+	}
+	const auto& Lines = Layout.Lines;
+	const float Height = (44 + 20 * Lines.Num()) * UiScale;
+	DrawRect(FLinearColor(.012f, .022f, .026f, .86f), X, Y, Width, Height);
+	DrawRect(FLinearColor(.23f, .32f, .33f, .5f), X, Y, Width, UiScale);
+	DrawRect(Accent, X, Y, 2 * UiScale, 26 * UiScale);
+	Label(Title, X + 14 * UiScale, Y + 10 * UiScale, Accent, .88f);
+	float RowY = Y + 32 * UiScale;
+	for (const auto& Row : Lines)
+	{
+		Label(Row.Text, X + 14 * UiScale, RowY, Row.Color);
+		RowY += 20 * UiScale;
+	}
+	return Y + Height;
+}
+
+void AStellarHUD::Meter(float X, float Y, float Width, double Fraction, const FLinearColor& Color)
+{
+	DrawRect(FLinearColor(.16f, .23f, .24f, .85f), X, Y, Width, 3 * UiScale);
+	DrawRect(Color, X, Y, Width * float(FMath::Clamp(Fraction, 0., 1.)), 3 * UiScale);
+}
+
+void AStellarHUD::RefreshPlanning(const AAstronautPawn* P, const AStellarWorld* W)
+{
+	const double Now = FPlatformTime::Seconds();
+	if (Now < NextPlanningAt && CachedSelected == P->GetSelected()) return;
+	NextPlanningAt = Now + .25;
+	CachedSelected = P->GetSelected();
+	const auto* St = W->GetStructures();
+	const auto Stock = St->SiteStock();
+	StockRows = {{FString::Printf(TEXT("%d items across the site"), Stock.Total()), Ink}};
+	StockRows.Append(InventoryRows(Stock));
+	StockRows.Add({TEXT("Local buffers + cargo; transport required"), Muted});
+	SelectedRows.Reset();
+	if (const auto* Sel = St->GetSet().Find(CachedSelected))
+	{
+		SelectedRows.Add({FString::Printf(TEXT("%s #%u"), FStructureSet::NameOf(Sel->Type), Sel->Id), Ink});
+		if (Sel->Type == EStructureType::Beacon) SelectedRows.Add({Sel->Name + TEXT("   [N] rename"), Warm});
+		for (const auto& Line : St->GetFactory().Describe(Sel->Id, St->GetSet())) SelectedRows.Add({Line, Ink});
+	}
+
+	TArray<const FHauler*> Visible;
+	int32 Loaded = 0, Blocked = 0;
+	for (const auto& H : St->GetHaulers().All())
+	{
+		Visible.Add(&H);
+		Loaded += H.Cargo.Total() > 0;
+		Blocked += !H.Blocked.IsEmpty();
+	}
+	// Problems remain visible even when the fleet grows beyond the sidebar.
+	Visible.Sort([](const FHauler& A, const FHauler& B)
+	{
+		if (A.Blocked.IsEmpty() != B.Blocked.IsEmpty()) return !A.Blocked.IsEmpty();
+		return A.Id < B.Id;
+	});
+	FleetRows = {{FString::Printf(TEXT("%d vehicles / %d loaded / %d waiting"), Visible.Num(), Loaded, Blocked), Ink}};
+	const int32 Deadlocks = St->GetHaulers().GetDeadlocks().Num();
+	if (Deadlocks) FleetRows.Add({FString::Printf(TEXT("DEADLOCK: %d traffic loops"), Deadlocks), Warning});
+	for (int32 I = 0; I < FMath::Min(4, Visible.Num()); ++I)
+	{
+		const auto& H = *Visible[I];
+		const TCHAR* Task = H.Task == EHaulerTask::Loading ? TEXT("loading") : H.Task == EHaulerTask::Unloading ? TEXT("unloading") :
+			H.Task == EHaulerTask::ToSource ? TEXT("to load") : TEXT("to unload");
+		FleetRows.Add({FString::Printf(TEXT("#%u  %s  %d/%d"), H.Id, Task, H.Cargo.Total(), H.Cargo.Capacity),
+			H.Blocked.IsEmpty() ? Cool : Warm});
+		if (!H.Blocked.IsEmpty()) FleetRows.Add({H.Blocked, Warm});
+	}
+	if (Visible.Num() > 4) FleetRows.Add({FString::Printf(TEXT("+ %d vehicles; inspect for details"), Visible.Num() - 4), Muted});
+	if (Visible.IsEmpty()) FleetRows.Add({TEXT("No haulers assigned"), Muted});
 }
 
 void AStellarHUD::DrawHUD()
 {
+	TRACE_CPUPROFILER_EVENT_SCOPE(StellarHudDraw);
 	Super::DrawHUD();
-	const AAstronautPawn* P = Cast<AAstronautPawn>(GetOwningPawn());
-	if (P == nullptr || Canvas == nullptr)
-		return;
-	const APlanetTerrainActor* T = P->GetTerrain();
-	const AStellarWorld* W = P->GetPlanet();
-
+	const auto* P = Cast<AAstronautPawn>(GetOwningPawn());
+	if (!P || !Canvas) return;
+	CardAt = 0;
+	const auto* W = P->GetPlanet();
+	const auto* T = P->GetTerrain();
+	const auto Mode = P->GetViewMode();
+	const bool Planning = Mode == EViewMode::Planning;
+	// Review switches exercise optional overlays in the normal rendered HUD without changing input.
+	static const bool ReviewPerf = FParse::Param(FCommandLine::Get(), TEXT("hudperf"));
+	static const bool ReviewHelp = FParse::Param(FCommandLine::Get(), TEXT("hudhelp"));
+	const bool Perf = P->ShowPerf() || ReviewPerf, Help = P->ShowHints() || ReviewHelp;
 	const float Wd = Canvas->ClipX, H = Canvas->ClipY;
-	const float Cx = Wd * 0.5f, Cy = H * 0.5f;
-	const EViewMode Mode = P->GetViewMode();
+	UiScale = FMath::Clamp(H / 900.f, .8f, 1.35f);
+	const float S = UiScale, Gap = 12 * S, Margin = 20 * S;
+	const bool Compact = H / S < 740;
+	const float LeftW = 304 * S, RightW = 280 * S, RightX = Wd - Margin - RightW;
+	const float CentreStart = Margin + LeftW + Gap;
+	const float CentreW = FMath::Min(520 * S, FMath::Max(100.f, RightX - Gap - CentreStart));
+	const float CentreX = (CentreStart + RightX - Gap - CentreW) * .5f;
+	const float FooterY = H - Margin - (Compact ? 84 : 104) * S;
+	const bool Activity = P->IsSaveLoadPending() || !P->GetToasts().IsEmpty();
+	const float CentreBottom = FooterY - Gap - (Activity ? 122 * S : 0);
+	float LeftY = Margin, RightY = Margin;
 
-	// Crosshair (not in the planning view, which has a mouse cursor).
-	if (Mode != EViewMode::Planning)
-	{
-		const FLinearColor Cross = P->IsBrushInReach() ? FLinearColor(0.5f, 0.8f, 1.f) : FLinearColor(1.f, 1.f, 1.f, 0.6f);
-		DrawLine(Cx - 8, Cy, Cx - 3, Cy, Cross, 1.5f);
-		DrawLine(Cx + 3, Cy, Cx + 8, Cy, Cross, 1.5f);
-		DrawLine(Cx, Cy - 8, Cx, Cy - 3, Cross, 1.5f);
-		DrawLine(Cx, Cy + 3, Cx, Cy + 8, Cross, 1.5f);
-	}
-
-	// Status, top left.
-	float Y = 16;
-	const FCharacterState& S = P->GetMotionState();
-	const FString ModeText = Mode == EViewMode::Planning ? TEXT("PLANNING") : Mode == EViewMode::FreeCam ? TEXT("FREE CAMERA")
-		: P->IsFlying() ? TEXT("JETPACK") : S.bGrounded ? TEXT("WALKING") : TEXT("AIRBORNE");
-	Line(FString::Printf(TEXT("%s   %s %s   speed %.1f m/s%s"), *ModeText, Mode == EViewMode::Planning ? TEXT("view") : TEXT("altitude"),
-		*Distance(P->AltitudeAboveGround()), Mode == EViewMode::FreeCam ? P->FreeCamSpeed() : P->GroundSpeed(),
-		P->IsLampOn() ? TEXT("   LAMP") : TEXT("")), 16, Y);
-	Line(FString::Printf(TEXT("%s from the start site"), *Distance(P->DistanceFromSite())), 16, Y, FLinearColor(0.8f, 0.8f, 0.8f));
-	const FSuit& Suit = P->GetSuit();
-	Line(Suit.bGodMode ? FString(TEXT("SUIT  GOD MODE")) : FString::Printf(TEXT("SUIT  %.0f%%"), Suit.Power), 16, Y,
-		Suit.bGodMode ? FLinearColor(1.f, 0.85f, 0.3f) : Suit.Power < 15 ? FLinearColor(1.f, 0.4f, 0.3f) : FLinearColor(0.7f, 1.f, 0.7f));
+	const auto& Motion = P->GetMotionState();
+	const auto& Suit = P->GetSuit();
+	const FString ModeText = Planning ? TEXT("SITE PLANNING") : Mode == EViewMode::FreeCam ? TEXT("FREE CAMERA") :
+		P->IsFlying() ? TEXT("JETPACK") : Motion.bGrounded ? TEXT("ON FOOT") : TEXT("AIRBORNE");
+	const TArray<FStellarHudRow> Pilot = {
+		{FString::Printf(TEXT("%s  %s | %.1f m/s"), Planning ? TEXT("View") : TEXT("Altitude"), *Distance(P->AltitudeAboveGround()),
+			Mode == EViewMode::FreeCam ? P->FreeCamSpeed() : P->GroundSpeed()), Ink},
+		{Suit.bGodMode ? TEXT("Suit override active") : FString::Printf(TEXT("Suit power  %.0f%%"), Suit.Power), Suit.Power < 15 ? Warning : Cool},
+		{Distance(P->DistanceFromSite()) + TEXT(" from start") + (P->IsLampOn() ? TEXT(" / lamp on") : TEXT("")), Muted}};
+	LeftY = Card(ModeText, Margin, LeftY, LeftW, Pilot, Cool) + Gap;
+	Meter(Margin + 14 * S, LeftY - Gap - 7 * S, LeftW - 28 * S, Suit.bGodMode ? 1 : Suit.Power / 100., Cool);
 
 	if (W && W->GetFrontier() && W->GetFrontier()->GetState().bPresent &&
-		(Mode == EViewMode::Planning || FVector3d::Dist(P->EyePosition(), W->GetFrontier()->At(0,0,0)) < 350))
+		(Planning || FVector3d::Dist(P->EyePosition(), W->GetFrontier()->At(0, 0, 0)) < 350))
 	{
-		const auto* F = W->GetFrontier(); const auto& Cut = F->GetState();
-		Y += 10;
-		Line(TEXT("EXCAVATION FRONTIER"),16,Y,FLinearColor(.8f,.72f,.5f));
-		Line(FString::Printf(TEXT("%s   %.1f / %.0f m   [K] run / pause"),*F->Status(),Cut.Advance,Cut.PlanMetres),16,Y);
-		Line(FString::Printf(TEXT("Loading buffer %d / %d   %.0f m3 excavated"),Cut.Buffer.Total(),Cut.BufferCapacity,Cut.RemovedVolume),16,Y,FLinearColor(.65f,.78f,.8f));
+		const auto* F = W->GetFrontier();
+		const auto& Cut = F->GetState();
+		TArray<FStellarHudRow> Rows = {{F->Status(), Ink},
+			{FString::Printf(TEXT("Cut  %.1f / %.0f m"), Cut.Advance, Cut.PlanMetres), Warm},
+			{FString::Printf(TEXT("Buffer  %d / %d"), Cut.Buffer.Total(), Cut.BufferCapacity), Cool}};
+		if (!Compact) Rows.Add({FString::Printf(TEXT("%.0f m3 excavated   [K] run / pause"), Cut.RemovedVolume), Muted});
+		else Rows.Add({TEXT("[K] run / pause"), Muted});
+		LeftY = Card(TEXT("01 / EXCAVATION FRONTIER"), Margin, LeftY, LeftW, Rows, Warm, Compact ? 5 : 6) + Gap;
+		Meter(Margin + 14 * S, LeftY - Gap - 7 * S, LeftW - 28 * S, Cut.Advance / Cut.PlanMetres, Warm);
 	}
-	// Bottom centre: the build panel, or the brush.
-	float By = H - (P->IsBuildMode() ? 90.f : 74.f);
+
+	const auto& Inv = P->GetInventory();
+	if (Planning && W) RefreshPlanning(P, W);
+	const auto BagRows = InventoryRows(Inv);
+	const int32 EntriesPerPage = Compact ? 3 : 6;
+	const int32 MaxPages = FMath::Max(1, FMath::DivideAndRoundUp(FMath::Max(BagRows.Num(), Planning ? StockRows.Num() : 0), EntriesPerPage));
+	if (const auto* PC = GetOwningPlayerController())
+	{
+		if (PC->WasInputKeyJustPressed(EKeys::PageDown)) ++ReadoutPage;
+		if (PC->WasInputKeyJustPressed(EKeys::PageUp)) ReadoutPage += MaxPages - 1;
+	}
+	ReadoutPage %= MaxPages;
+	auto PageRows = [&](const TArray<FStellarHudRow>& All)
+	{
+		const int32 Pages = FMath::Max(1, FMath::DivideAndRoundUp(All.Num(), EntriesPerPage));
+		const int32 Page = ReadoutPage % Pages, Start = Page * EntriesPerPage;
+		TArray<FStellarHudRow> Rows;
+		for (int32 I = Start; I < FMath::Min(Start + EntriesPerPage, All.Num()); ++I) Rows.Add(All[I]);
+		if (Pages > 1) Rows.Add({FString::Printf(TEXT("Page %d/%d  [PgUp/PgDn]"), Page + 1, Pages), Muted});
+		return Rows;
+	};
+	RightY = Card(FString::Printf(TEXT("POCKETS   %d / %d"), Inv.Total(), Inv.Capacity), RightX, RightY, RightW,
+		PageRows(BagRows), Cool, EntriesPerPage + 1) + Gap;
+	Meter(RightX + 14 * S, RightY - Gap - 7 * S, RightW - 28 * S, double(Inv.Total()) / FMath::Max(1, Inv.Capacity), Cool);
+
+	if (Planning && W)
+	{
+		RightY = Card(TEXT("SITE STOCK / DISTRIBUTED"), RightX, RightY, RightW, PageRows(StockRows), Warm, EntriesPerPage + 1) + Gap;
+		const int32 Room = FMath::Max(1, int32((FooterY - Gap - RightY) / (20 * S)) - 3);
+		Card(TEXT("FLEET / LIVE"), RightX, RightY, RightW, FleetRows, Cool, Room);
+	}
+
+	// Inspection has a stable home, rather than following the cursor over stock and status text.
+	float CentreY = Margin;
+	if (!SelectedRows.IsEmpty() && Planning && CachedSelected == P->GetSelected())
+		CentreY = Card(TEXT("SELECTED STRUCTURE"), CentreX, CentreY, CentreW, SelectedRows, Warm, Compact ? 6 : 8) + Gap;
+	if (!P->GetInspect().IsEmpty() && Mode != EViewMode::FreeCam)
+	{
+		TArray<FStellarHudRow> Rows;
+		for (const auto& Text : P->GetInspect()) Rows.Add({Text, Ink});
+		CentreY = Card(Planning ? TEXT("SURVEY / UNDER CURSOR") : TEXT("INTERACTION"), CentreX, CentreY, CentreW,
+			Rows, Cool, Compact ? 4 : 8) + Gap;
+	}
+
+	if (Perf && T)
+	{
+		const float Ms = GetWorld()->GetDeltaSeconds() * 1000.f;
+		if (Frames.Num() < 600) Frames.Add(Ms); else Frames[FrameAt] = Ms;
+		FrameAt = (FrameAt + 1) % 600;
+		const double Now = FPlatformTime::Seconds();
+		if (Now >= NextPerfAt)
+		{
+			NextPerfAt = Now + .25;
+			TArray<float> Sorted = Frames;
+			Sorted.Sort();
+			auto Pct = [&Sorted](float Q) { return Sorted[FMath::Min(Sorted.Num() - 1, int32(Sorted.Num() * Q))]; };
+			PerfRows = {{FString::Printf(TEXT("Frame p50 %.1f / p95 %.1f ms"), Pct(.5f), Pct(.95f)), Cool},
+				{FString::Printf(TEXT("%d nodes / %.2f M triangles"), T->NumNodes(), T->NumTriangles() / 1e6), Ink},
+				{FString::Printf(TEXT("Edits %d / %.1f MB"), T->GetEdits()->NumBricks(), T->GetEdits()->BrickBytes() / 1048576.), Muted},
+				{FString::Printf(TEXT("Meshing %.0f ms%s"), T->LastMeshMs(), T->IsJobRunning() ? TEXT(" / active") : TEXT("")), Muted},
+				{FString::Printf(TEXT("Select %.1f ms / %d meshed nodes"), T->LastSelectMs(), T->LastMeshedNodes()), Muted},
+				{FString::Printf(TEXT("p99 %.1f ms / %.0f MB used"), Pct(.99f), FPlatformMemory::GetStats().UsedPhysical / 1048576.), Muted}};
+		}
+		const int32 Room = FMath::Max(1, int32((FooterY - Gap - LeftY) / (20 * S)) - 3);
+		Card(TEXT("DIAGNOSTICS   [P]"), Margin, LeftY, LeftW, PerfRows, Muted, Room);
+	}
+	else { Frames.Reset(); FrameAt = 0; NextPerfAt = 0; }
+
+	if (Help)
+	{
+		const TArray<FStellarHudRow> Rows = {
+			{TEXT("WASD move / Shift sprint / Space jump + jetpack"), Ink},
+			{TEXT("In flight: Space up / Ctrl down / Shift boost"), Muted},
+			{TEXT("[O] planning / [T] construction / [K] drill"), Ink},
+			{TEXT("[L] lamp / [F] free camera / [Home] start"), Muted},
+			{TEXT("Ctrl+S save / Ctrl+L load / [P] diagnostics"), Ink},
+			{TEXT("[G] suit override / Ctrl+1 wireframe / Ctrl+2 freeze LOD"), Muted},
+			{TEXT("[Esc] release cursor / [H] close controls"), Cool}};
+		const int32 Room = FMath::Max(1, int32((CentreBottom - CentreY) / (20 * S)) - 3);
+		CentreY = Card(TEXT("FIELD CONTROLS   [H]"), CentreX, CentreY, CentreW, Rows, Muted, Room) + Gap;
+	}
+
+	// Keep the existing through-terrain survey markers, clear of every instrument column.
+	if (W && T && GetOwningPlayerController())
+	{
+		const FVector3d Eye = P->EyePosition();
+		for (const auto& Beacon : W->GetStructures()->GetSet().All())
+		{
+			if (Beacon.Type != EStructureType::Beacon) continue;
+			const double Angle = FMath::Acos(FMath::Clamp(Eye.GetSafeNormal().Dot(Beacon.Position.GetSafeNormal()), -1., 1.));
+			if (Angle > .25) continue;
+			FVector2D Screen;
+			if (!GetOwningPlayerController()->ProjectWorldLocationToScreen(T->PlanetToWorld(Beacon.Position + Beacon.Up * 7), Screen)) continue;
+			if (Screen.X < CentreStart || Screen.X > RightX - 100 * S || Screen.Y < CentreY || Screen.Y > CentreBottom - 44 * S) continue;
+			const auto Lines = Wrap(Beacon.Name + TEXT(" / ") + Distance(Angle * T->RadiusMeters), RightX - Gap - float(Screen.X), .9f);
+			if (Lines.Num() > 2) continue;
+			DrawRect(Warm, float(Screen.X) - 8 * S, float(Screen.Y) + 4 * S, 4 * S, 4 * S);
+			for (int32 I = 0; I < Lines.Num(); ++I) Label(Lines[I], float(Screen.X), float(Screen.Y) + I * 18 * S, Warm, .9f);
+		}
+	}
+
+	TArray<FStellarHudRow> Commands;
+	FString Tool = TEXT("SURFACE TOOL");
+	FLinearColor ToolColor = Cool;
 	if (P->IsBuildMode() && Mode != EViewMode::FreeCam)
 	{
-		const FPlacementCheck& C = P->GetPlacement();
-		Line(P->IsSnapping() ? TEXT("SNAP ON: pads 8 m, other structures 1 m, rotation 15 deg") : TEXT("SNAP OFF: free placement"), Cx - 170, By,
-			 FLinearColor(0.7f, 0.8f, 0.7f));
-		Line(FString::Printf(TEXT("BUILD  %s   (1 pad  2 depot  3 beacon  4 refinery  5 road  6 hauler,  R / wheel rotate)"),
-			P->IsRoadMode() ? TEXT("Road") : P->IsHaulerMode() ? TEXT("Hauler") : FStructureSet::NameOf(P->GetBuildType())), Cx - 170, By,
-			FLinearColor(0.95f, 0.8f, 0.4f));
-		Line(P->HasPlacementTarget() ? (C.bValid ? TEXT("LMB place - ") : TEXT("blocked - ")) + C.Reason : FString(TEXT("aim at the ground")),
-			Cx - 170, By, C.bValid ? FLinearColor(0.6f, 1.f, 0.6f) : FLinearColor(1.f, 0.5f, 0.35f));
-		Line(TEXT("RMB / X remove   B toggle snapping   T leave build mode"), Cx - 170, By, FLinearColor(0.6f, 0.6f, 0.6f));
+		Tool = FString::Printf(TEXT("CONSTRUCTION / %s"), P->IsRoadMode() ? TEXT("ROAD") : P->IsHaulerMode() ? TEXT("HAULER") : FStructureSet::NameOf(P->GetBuildType()));
+		ToolColor = Warm;
+		const auto& C = P->GetPlacement();
+		Commands.Add({P->HasPlacementTarget() ? (C.bValid ? TEXT("Ready / ") : TEXT("Blocked / ")) + C.Reason : FString(TEXT("Aim at the ground")), C.bValid ? Cool : Warning});
+		Commands.Add({TEXT("1 pad  2 depot  3 beacon  4 refinery  5 road  6 hauler | LMB place | RMB/X remove | R/wheel rotate | B snap | T close"), Muted});
+	}
+	else if (Planning)
+	{
+		Tool = TEXT("PLANNING / NETWORK OPERATIONS");
+		Commands.Add({TEXT("WASD pan | Q/E or middle-drag turn | wheel zoom | LMB select | T construct | O/Esc return"), Ink});
+		Commands.Add({TEXT("Inspect vehicles and local buffers to trace the material flow. [H] controls"), Muted});
 	}
 	else if (Mode == EViewMode::Walk)
 	{
-		const double Pace = P->BrushPace();
-		const FString PaceText = Pace >= 1000 ? FString::Printf(TEXT("%.1e"), Pace) : FString::SanitizeFloat(FMath::RoundToDouble(Pace * 100) / 100);
-		Line(FString::Printf(TEXT("SCULPT  %s %s%s  R%.2f m"), *PaceText, Pace == 1 ? TEXT("bite/s") : TEXT("bites/s"),
-			!Suit.bGodMode && Pace >= 1 ? TEXT(" MAX") : TEXT(""), P->BrushRadius()), Cx - 150, By, FLinearColor(0.6f, 0.85f, 1.f));
-		Line(P->ToolStatus(), Cx - 150, By, FLinearColor(0.85f, 0.85f, 0.85f));
-		Line(TEXT("RMB sculpt  Ctrl+RMB grade  LMB build  wheel pace  Shift+wheel size"), Cx - 150, By, FLinearColor(0.6f, 0.6f, 0.6f));
+		Tool = FString::Printf(TEXT("SCULPT / %.2f m RADIUS / %.2g BITES/S"), P->BrushRadius(), P->BrushPace());
+		Commands.Add({P->ToolStatus(), Ink});
+		Commands.Add({TEXT("RMB sculpt | Ctrl+RMB grade | LMB build | wheel pace | Shift+wheel size | O planning | H controls"), Muted});
 	}
-	else if (Mode == EViewMode::Planning)
-		Line(TEXT("WASD pan  Q/E or middle-drag turn  wheel zoom  LMB select  T build  O / Esc back"), Cx - 210, By, FLinearColor(0.7f, 0.7f, 0.7f));
-
-	// Inspect, beside the cursor (planning) or under the crosshair (building).
-	if (P->GetInspect().Num() > 0)
-	{
-		float Mx = Cx + 24, My = Cy + 18;
-		if (Mode == EViewMode::Planning)
-			if (APlayerController* PC = GetOwningPlayerController())
-			{
-				float X = 0, Yp = 0;
-				if (PC->GetMousePosition(X, Yp))
-				{
-					Mx = X + 22;
-					My = Yp + 12;
-				}
-			}
-		// Keep the block on screen and clear of the pockets panel (top right), which it overlapped
-		// when the cursor was near that corner.
-		float BlockW = 0;
-		for (const FString& Text : P->GetInspect())
-		{
-			float Tw = 0, Th = 0;
-			Canvas->StrLen(GEngine->GetSmallFont(), Text, Tw, Th);
-			BlockW = FMath::Max(BlockW, Tw);
-		}
-		const float BlockH = 16.f * P->GetInspect().Num();
-		Mx = FMath::Clamp(Mx, 16.f, FMath::Max(16.f, Wd - BlockW - 16.f));
-		My = FMath::Clamp(My, 16.f, FMath::Max(16.f, H - BlockH - 16.f));
-		const float PanelX = Wd - 200.f - 8.f, PanelBottom = PocketsPanelBottom(P, W, Mode);
-		if (Mx + BlockW > PanelX && My < PanelBottom)
-		{
-			if (PanelX - BlockW - 8.f >= 16.f)
-				Mx = PanelX - BlockW - 8.f;
-			else
-				My = PanelBottom + 8.f;
-		}
-		for (int32 I = 0; I < P->GetInspect().Num(); I++)
-			Line(P->GetInspect()[I], Mx, My, I == 0 ? FLinearColor(1.f, 1.f, 1.f) : FLinearColor(0.8f, 0.85f, 0.9f));
-	}
-	// Survey markers stay visible through terrain and show surface distance. Hide the far side of the planet.
-	if (W != nullptr && T != nullptr)
-	{
-		const FVector3d Eye = P->EyePosition();
-		const double R = T->RadiusMeters;
-		for (const FStructure& Beacon : W->GetStructures()->GetSet().All())
-		{
-			if (Beacon.Type != EStructureType::Beacon)
-				continue;
-			const double Angle = FMath::Acos(FMath::Clamp(Eye.GetSafeNormal().Dot(Beacon.Position.GetSafeNormal()), -1.0, 1.0));
-			if (Angle > 0.25)
-				continue;
-			const FVector Target = T->PlanetToWorld(Beacon.Position + Beacon.Up * 7.0);
-			FVector2D Screen;
-			if (GetOwningPlayerController()->ProjectWorldLocationToScreen(Target, Screen) && Screen.X > 20 && Screen.X < Wd - 180 && Screen.Y > 20 &&
-				Screen.Y < H - 150)
-			{
-				float MarkerY = float(Screen.Y);
-				DrawRect(FLinearColor(1.f, 0.8f, 0.2f), float(Screen.X) - 3, MarkerY - 8, 6, 6);
-				Line(Beacon.Name + TEXT("  ") + Distance(Angle * R), float(Screen.X), MarkerY, FLinearColor(1.f, 0.85f, 0.35f));
-			}
-		}
-	}
-	if (P->GetSelected() != 0 && W != nullptr)
-		if (const FStructure* Sel = W->GetStructures()->GetSet().Find(P->GetSelected()))
-		{
-			float Sy = 70;
-			if (Sel->Type == EStructureType::Beacon)
-				Line(Sel->Name + TEXT("  N rename"), 16, Sy, FLinearColor(1.f, 0.85f, 0.35f));
-			Line(FString::Printf(TEXT("SELECTED  %s #%u"), FStructureSet::NameOf(Sel->Type), Sel->Id), 16, Sy, FLinearColor(0.5f, 0.8f, 1.f));
-			Line(FString::Printf(TEXT("body %d, planet frame (%.1f, %.1f, %.1f) km"), Sel->BodyId, Sel->Position.X / 1000, Sel->Position.Y / 1000,
-				Sel->Position.Z / 1000), 16, Sy, FLinearColor(0.75f, 0.8f, 0.85f));
-		}
-
-	if (P->IsSaveLoadPending())
- {
-  float SaveY=76;
-  Line(TEXT("Saving / loading..."),Wd-220,SaveY,FLinearColor(1.f,.85f,.4f));
- }
- // Pockets, top right.
-	float Iy = 16;
-	const FInventory& Inv = P->GetInventory();
-	Line(FString::Printf(TEXT("POCKETS %d / %d"), Inv.Total(), Inv.Capacity), Wd - 200, Iy);
-	for (const TPair<EItemType, int32>& Pair : Inv.Contents())
-		Line(FString::Printf(TEXT("%4d  %s"), Pair.Value, Items::NameOf(Pair.Key)), Wd - 200, Iy, FLinearColor(0.85f, 0.85f, 0.85f));
-
-	// The planning view sees the whole site's stock. It is visibility only: machines take nothing
-	// from it, every item still has to reach a machine's input port.
-	if (Mode == EViewMode::Planning && W != nullptr)
-	{
-		// Depots, machines and haulers' cargo (milestone 1 item 10).
-		const FInventory Stock = W->GetStructures()->SiteStock();
-		Iy += 8;
-		Line(FString::Printf(TEXT("SITE STOCK %d  (view only)"), Stock.Total()), Wd - 200, Iy, FLinearColor(0.95f, 0.8f, 0.4f));
-		for (const TPair<EItemType, int32>& Pair : Stock.Contents())
-			Line(FString::Printf(TEXT("%4d  %s"), Pair.Value, Items::NameOf(Pair.Key)), Wd - 200, Iy, FLinearColor(0.85f, 0.8f, 0.7f));
-	}
-
-	// ---- haulers (milestone 1 item 10): each loop's state in the planning view, bottom right ----
-	if (Mode == EViewMode::Planning && W != nullptr && W->GetStructures()->GetHaulers().All().Num() > 0)
-	{
-		const AStructuresActor* St = W->GetStructures();
-		TArray<FString> Lines;
-		// Milestone 2: a deadlock alert above the loops.
-		for (const TArray<uint32>& Loop : St->GetHaulers().GetDeadlocks())
-		{
-			FString Ids;
-			for (const uint32 Id : Loop)
-				Ids += FString::Printf(TEXT("%s#%u"), Ids.IsEmpty() ? TEXT("") : TEXT(", "), Id);
-			Lines.Add(FString::Printf(TEXT("DEADLOCK: haulers %s wait on each other"), *Ids));
-		}
-		for (const FHauler& Hl : St->GetHaulers().All())
-			Lines.Append(St->GetHaulers().Describe(Hl.Id, St->GetSet()));
-		float Hy = H - 60.f - 16.f * Lines.Num();
-		for (const FString& L : Lines)
-		{
-			const bool bStuck = L.StartsWith(TEXT("  no route")) || L.StartsWith(TEXT("  deadlocked")) || L.StartsWith(TEXT("  stuck")) ||
-								L.StartsWith(TEXT("DEADLOCK"));
-			const bool bWaiting = L.StartsWith(TEXT("  waiting")) || L.StartsWith(TEXT("  queued")) || L.StartsWith(TEXT("  following"));
-			Line(L, Wd - 420, Hy, bStuck ? FLinearColor(1.f, 0.45f, 0.35f) : bWaiting ? FLinearColor(1.f, 0.75f, 0.35f) : FLinearColor(0.8f, 0.9f, 0.8f));
-		}
-	}
-
-	// Toasts, above the bottom panel.
-	float Ty = H - 110 - 16.f * P->GetToasts().Num();
-	for (const FHudToast& Toast : P->GetToasts())
-		Line(Toast.Text, Cx - 150, Ty, Toast.Color);
-
-	// Frame times.
-	const float Ms = GetWorld()->GetDeltaSeconds() * 1000.f;
-	if (Frames.Num() < 600)
-		Frames.Add(Ms);
 	else
-		Frames[FrameAt] = Ms;
-	FrameAt = (FrameAt + 1) % 600;
-
-	if (P->ShowPerf() && T != nullptr)
 	{
-		TArray<float> Sorted = Frames;
-		Sorted.Sort();
-		auto Pct = [&Sorted](float Q) { return Sorted.Num() > 0 ? Sorted[FMath::Min(Sorted.Num() - 1, int32(Sorted.Num() * Q))] : 0.f; };
-		float Py = 110;
-		const FLinearColor C(1.f, 1.f, 0.6f);
-		const FPlatformMemoryStats Mem = FPlatformMemory::GetStats();
-		Line(FString::Printf(TEXT("frame %.1f ms   p50 %.1f  p95 %.1f  p99 %.1f"), Ms, Pct(0.5f), Pct(0.95f), Pct(0.99f)), 16, Py, C);
-		Line(FString::Printf(TEXT("terrain %d nodes, %.2f M triangles, %d edited bricks (%.1f MB)"), T->NumNodes(), T->NumTriangles() / 1e6,
-			T->GetEdits()->NumBricks(), T->GetEdits()->BrickBytes() / (1024.0 * 1024.0)), 16, Py, C);
-		Line(FString::Printf(TEXT("last cut: select %.1f ms, meshed %d nodes in %.0f ms%s%s"), T->LastSelectMs(), T->LastMeshedNodes(),
-			T->LastMeshMs(), T->IsJobRunning() ? TEXT("  [meshing]") : TEXT(""), T->bFreezeLod ? TEXT("  [LOD frozen]") : TEXT("")), 16, Py, C);
-		if (W != nullptr && W->GetStructures() != nullptr && W->GetRocks() != nullptr)
-		{
-			Line(FString::Printf(TEXT("structures %d   scattered rocks %d in %d tiles"), W->GetStructures()->GetSet().All().Num(),
-				W->GetRocks()->NumRocks(), W->GetRocks()->NumTiles()), 16, Py, C);
-		}
-		Line(FString::Printf(TEXT("memory %.0f MB used"), Mem.UsedPhysical / (1024.0 * 1024.0)), 16, Py, C);
+		Tool = TEXT("FREE CAMERA / SURVEY");
+		Commands.Add({TEXT("WASD move | wheel speed | F return to ground | O planning | H controls"), Ink});
+	}
+	Card(Tool, Margin, FooterY, Wd - Margin * 2, Commands, ToolColor, Compact ? 2 : 3);
+
+	// Notifications are bounded, leaving both sidebars and the reticle clear.
+	if (Activity)
+	{
+		TArray<FStellarHudRow> Rows;
+		if (P->IsSaveLoadPending()) Rows.Add({TEXT("Saving / loading..."), Warm});
+		for (int32 I = FMath::Max(0, P->GetToasts().Num() - 2); I < P->GetToasts().Num(); ++I)
+			Rows.Add({P->GetToasts()[I].Text, P->GetToasts()[I].Color});
+		Card(TEXT("ACTIVITY"), CentreX, FooterY - 110 * S, CentreW, Rows, Cool, 3);
 	}
 
-	if (P->ShowHints())
+	if (!Planning)
 	{
-		static const TCHAR* Hints[] = {
-			TEXT("WASD walk, Shift sprint, Space jump (hold / press again in air: jetpack)"),
-			TEXT("In flight: WASD view-relative, Space up, Ctrl down, Shift boost; release to brake"),
-			TEXT("RMB sculpt, Ctrl+RMB grade, LMB build, wheel pace, Shift+wheel brush size"),
-			TEXT("O planning view   T build mode   L helmet lamp"),
-			TEXT("G god mode   F free camera / fast travel   Home back to the site"),
-			TEXT("Ctrl+S save   Ctrl+L load   P performance   Ctrl+1 wireframe   Ctrl+2 freeze LOD"),
-			TEXT("Esc release mouse   H hide hints"),
-		};
-		float Hy = H - 16.f * (UE_ARRAY_COUNT(Hints) + 1);
-		for (const TCHAR* Hint : Hints)
-			Line(Hint, 16, Hy, FLinearColor(0.75f, 0.75f, 0.75f));
+		const float Cx = Wd * .5f, Cy = H * .5f;
+		const FLinearColor Cross = P->IsBrushInReach() ? Cool : FLinearColor(.8f, .87f, .86f, .5f);
+		DrawLine(Cx - 7, Cy, Cx - 3, Cy, Cross); DrawLine(Cx + 3, Cy, Cx + 7, Cy, Cross);
+		DrawLine(Cx, Cy - 7, Cx, Cy - 3, Cross); DrawLine(Cx, Cy + 3, Cx, Cy + 7, Cross);
 	}
 }

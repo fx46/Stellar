@@ -211,7 +211,8 @@ class STELLAR_API AAstronautPawn : public APawn
 	/** This frame's first tool click went to capturing the mouse (or a dialog is open). */
 	bool bToolClickConsumed = false;
 	bool bLamp = false;
-	bool bShowHints = true;
+	// Context controls remain in the footer; H expands the complete field guide.
+	bool bShowHints = false;
 	bool bShowPerf = false;
 	bool bWireframe = false;
 	TArray<FHudToast> Toasts;
