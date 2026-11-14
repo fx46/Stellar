@@ -1,6 +1,7 @@
 #include "Game/StellarHUD.h"
 #include "Player/AstronautPawn.h"
 #include "Game/StellarWorld.h"
+#include "Game/ExcavationFrontier.h"
 #include "Game/Structures.h"
 #include "Game/Factory.h"
 #include "Terrain/PlanetTerrainActor.h"
@@ -77,6 +78,15 @@ void AStellarHUD::DrawHUD()
 	Line(Suit.bGodMode ? FString(TEXT("SUIT  GOD MODE")) : FString::Printf(TEXT("SUIT  %.0f%%"), Suit.Power), 16, Y,
 		Suit.bGodMode ? FLinearColor(1.f, 0.85f, 0.3f) : Suit.Power < 15 ? FLinearColor(1.f, 0.4f, 0.3f) : FLinearColor(0.7f, 1.f, 0.7f));
 
+	if (W && W->GetFrontier() && W->GetFrontier()->GetState().bPresent &&
+		(Mode == EViewMode::Planning || FVector3d::Dist(P->EyePosition(), W->GetFrontier()->At(0,0,0)) < 350))
+	{
+		const auto* F = W->GetFrontier(); const auto& Cut = F->GetState();
+		Y += 10;
+		Line(TEXT("EXCAVATION FRONTIER"),16,Y,FLinearColor(.8f,.72f,.5f));
+		Line(FString::Printf(TEXT("%s   %.1f / %.0f m   [K] run / pause"),*F->Status(),Cut.Advance,Cut.PlanMetres),16,Y);
+		Line(FString::Printf(TEXT("Loading buffer %d / %d   %.0f m3 excavated"),Cut.Buffer.Total(),Cut.BufferCapacity,Cut.RemovedVolume),16,Y,FLinearColor(.65f,.78f,.8f));
+	}
 	// Bottom centre: the build panel, or the brush.
 	float By = H - (P->IsBuildMode() ? 90.f : 74.f);
 	if (P->IsBuildMode() && Mode != EViewMode::FreeCam)

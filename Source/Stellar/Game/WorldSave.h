@@ -1,6 +1,7 @@
 #pragma once
 #include "CoreMinimal.h"
 #include "Game/Items.h"
+#include "Game/Excavation.h"
 #include "Game/Structures.h"
 #include "Game/Factory.h"
 #include "Terrain/TerrainEdits.h"
@@ -21,6 +22,8 @@ struct FWorldSaveData
 	FRoadSet Roads;
 	/** Haulers (milestone 1, item 10): loop, task, position and cargo; routes are replanned. */
 	FHaulerSet Haulers;
+	/** Optional FRNT section: live cut progress, fractional credit and freight. */
+	FExcavationState Frontier;
 };
 struct FWorldSaveContext
 {

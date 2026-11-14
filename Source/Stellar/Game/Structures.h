@@ -358,6 +358,8 @@ private:
 	TMap<uint32, TObjectPtr<USceneComponent>> HaulerVisuals;
 	/** Each hauler's cargo heap and roof light (scaled and recoloured as it works). */
 	TMap<uint32, TPair<UStaticMeshComponent*, UStaticMeshComponent*>> HaulerParts;
+	TMap<uint32,TArray<UInstancedStaticMeshComponent*>> HaulerWheelBatches;
+	TMap<uint32,double> HaulerWheelAngles;
 	void AddHaulerVisuals(const FHauler& H);
 	void RemoveHaulerVisuals(uint32 Id);
 	void UpdateHaulerVisuals();

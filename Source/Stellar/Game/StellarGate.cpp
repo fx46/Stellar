@@ -195,6 +195,13 @@ void AStellarAutomation::BuildGate()
 			   H1->Cargo.Count(EItemType::IronOre) == 0 && R != nullptr && R->Running < 0 && R->Input.Count(EItemType::IronOre) < 3;
 	});
 
+	// Clear the road deliberately before dismantling it; occupied slabs cannot be removed.
+	Steps.Add(Do([this,St](){FString Why;Check(St->ReassignHauler(Gate.OreHauler,Gate.Ore,Gate.Pit,Why),TEXT("send hauler clear before road removal: ")+Why); }));
+	Until(TEXT("hauler clear of the road to dismantle"),30,[this,St,S](){
+		const auto* H=St->GetHaulers().Find(Gate.OreHauler);
+		return H && FVector3d::Dist(H->Position,(S.GateRoadA+S.GateRoadB)*.5)>18.;
+	});
+	Steps.Add(Do([this,St](){FString Why;Check(St->ReassignHauler(Gate.OreHauler,Gate.Pit,Gate.Ore,Why),TEXT("restore ore hauling assignment: ")+Why); }));
 	// 4. Disconnect: remove the pit-head road, hand in the rest. The ore piles up at the pit-head,
 	// the hauler reports no route, the refinery starves and makes nothing.
 	Steps.Add(Do([this, St, P, PitStand, PitS, S]() {

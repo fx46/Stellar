@@ -6,6 +6,7 @@
 #include "StellarWorld.generated.h"
 
 class APlanetTerrainActor;
+class AExcavationFrontier;
 class AStructuresActor;
 class ARockScatter;
 class UPostProcessComponent;
@@ -65,6 +66,8 @@ class STELLAR_API AStellarWorld : public AActor
 	}
 	/** Lay the test site out on the current terrain (edits, deposits, structures). */
 	void BuildTestSite();
+
+	AExcavationFrontier* GetFrontier() const { return Frontier; }
 
 	/** A landmark (mesa or spire field) visible from the site, for views: its ground point and
 	 * kind; false if none is within 40 km. */
@@ -183,10 +186,13 @@ class STELLAR_API AStellarWorld : public AActor
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMesh> ConeMesh;
 
+	UPROPERTY(Transient) TObjectPtr<AExcavationFrontier> Frontier;
 	bool bBuilt = false;
 	bool bSkyDirty = true;
 	/** The haze weight last applied (0 none, 1 full), so fog parameters change only when it moves. */
 	float HazeWeight = -1.f;
+	double SkyProbeAt=-1;
+	float QuarryOpen=1.f;
 	float SkyIntensity = 1.f;
 	/** Sky light lift at a sun on the horizon (1 + this), fading out by 24 degrees. */
 	static constexpr float LowSunSkyBoost = 1.2f;
@@ -195,7 +201,7 @@ class STELLAR_API AStellarWorld : public AActor
 	static constexpr float BaseExposureBias = -0.3f;
 	/** Exposure lift (stops) at a sun on the horizon, in the open; fades out with the sky boost. */
 	static constexpr float LowSunExposureLift = 0.9f;
-	double SunElevationDeg = 17, SunAzimuthDeg = 65;
+	double SunElevationDeg = 32, SunAzimuthDeg = 300;
 	double HourAngle = 0;
 	bool bHourAngleValid = false;
 	double LastSkyCapture = 0;

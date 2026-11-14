@@ -7,6 +7,7 @@
 #include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
 #include "Game/StellarWorld.h"
+#include "Game/ExcavationFrontier.h"
 #include "Game/Structures.h"
 #include "Game/Factory.h"
 #include "Terrain/PlanetTerrainActor.h"
@@ -53,6 +54,29 @@ bool FStellarStructureInstances::RunTest(const FString&)
 		1 + Actor->NumVisualBatches() + Machines + Actor->NumHaulerComponents());
 	TestTrue(TEXT("batches are fewer than boxes"), Actor->NumVisualBatches() < Instances);
 
+
+	// Save/teleport footing must see the service deck, not just the rock underneath.
+	if (const auto* Frontier=Planet->GetFrontier())
+	{
+		FVector3d Hit;
+		TestTrue(TEXT("service deck is traceable for save/load footing"),Frontier->Trace(Frontier->At(5,10,6),-Planet->GetTestSite().Up,8,Hit));
+		TestTrue(TEXT("trace lands on the gallery deck"),FVector3d::Dist(Hit,Frontier->At(5,10,3.06))<.03);
+	}
+	// Paid spawn rejection is resource-neutral, and an occupied road remains intact.
+	if(Actor->GetHaulers().All().Num()>0 && Actor->GetRoads().All().Num()>0)
+	{
+		const FHauler Original=Actor->GetHaulers().All()[0];
+		FInventory Bag;Bag.Add(EItemType::IronIngot,100);Bag.Add(EItemType::Stone,100);FString Why;
+		TestEqual(TEXT("a second hauler cannot spawn on the occupied loading bay"),Actor->PlaceHaulerPaid(Original.Source,Original.Target,Bag,false,Why),uint32(0));
+		TestEqual(TEXT("rejected spawn refunds its iron"),Bag.Count(EItemType::IronIngot),100);
+		TestEqual(TEXT("rejected spawn refunds its stone"),Bag.Count(EItemType::Stone),100);
+		const FRoad Road=Actor->GetRoads().All()[0];auto* H=Actor->GetHaulers().Find(Original.Id);
+		H->Position=(Road.Start+Road.End)*.5;H->Heading=Road.Axis();
+		TestFalse(TEXT("occupied road cannot be dismantled"),Actor->RemoveRoadPaid(Road.Id,Bag,false,Why));
+		TestNotNull(TEXT("occupied road remains in the network"),Actor->GetRoads().Find(Road.Id));
+		TestEqual(TEXT("refused road removal issues no refund"),Bag.Count(EItemType::Stone),100);
+		*H=Original;
+	}
 	// More of the same kind adds instances, not components: a 7 x 7 field of foundations.
 	{
 		const FStructure& First = Set.All()[0];
@@ -94,7 +118,7 @@ bool FStellarStructureInstances::RunTest(const FString&)
 	int32 Drawn = 0;
 	for (const UActorComponent* C : Actor->GetComponents())
 		if (const UInstancedStaticMeshComponent* Batch = Cast<UInstancedStaticMeshComponent>(C))
-			Drawn += Batch->GetInstanceCount();
+			if (Batch->GetAttachParent() == Actor->GetRootComponent()) Drawn += Batch->GetInstanceCount();
 	TestEqual(TEXT("batches hold exactly the live instances"), Drawn, Actor->NumVisualInstances() + Actor->NumRoadInstances());
 
 	// Rebuilding (what loading does) draws the same again, without growing.

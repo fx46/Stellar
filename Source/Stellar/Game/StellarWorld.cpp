@@ -4,6 +4,7 @@
 #include "Terrain/RockScatter.h"
 #include "Game/Structures.h"
 #include "Game/StandIns.h"
+#include "Game/ExcavationFrontier.h"
 #include "Game/Plumes.h"
 #include "Game/Ambience.h"
 #include "Components/PostProcessComponent.h"
@@ -35,7 +36,7 @@ namespace
 	/** The site's latitude for the sun's path: a low southern arc at golden hour, never overhead. */
 	constexpr double SiteLatitudeDeg = 35.0;
 	// The site's dust haze (moodboard images 9-11, 14, 22: machines fading into ochre air).
-	constexpr float HazeDensity = 0.016f;
+	constexpr float HazeDensity = 0.0095f;
 	/** Unreal's falloff is per 1000 uu: 0.035 is a scale height of about 1000 / 0.035 cm = 285 m,
 	 * dense along the plain and thin enough overhead that the sky keeps its colour. */
 	constexpr float HazeFalloff = 0.035f;
@@ -132,7 +133,7 @@ AStellarWorld::AStellarWorld()
 	Haze->SetupAttachment(Root);
 	Haze->SetFogDensity(HazeDensity);
 	Haze->SetFogHeightFalloff(HazeFalloff);
-	Haze->SetFogMaxOpacity(0.85f);
+	Haze->SetFogMaxOpacity(0.72f);
 	Haze->SetStartDistance(20.f * float(UU));
 	Haze->SetFogInscatteringColor(FLinearColor(0.42f, 0.30f, 0.19f));
 	// Sun-facing glow through the dust (golden hour, image 14).
@@ -229,10 +230,10 @@ void AStellarWorld::EnsureBuilt()
 	Atmosphere->SetMieAbsorptionScale(0.006f);
 	Atmosphere->SetMieAbsorption(FLinearColor(0.3f, 0.5f, 0.85f));
 	Atmosphere->SetMieExponentialDistribution(1.8f);
-	Atmosphere->SetAerialPespectiveViewDistanceScale(2.0f);
+	Atmosphere->SetAerialPespectiveViewDistanceScale(1.25f);
 
 	// Afternoon light, low and to the right of the view.
-	SetSun(17.0, 65.0);
+	SetSun(32.0, 300.0);
 
 	PlaceStandIns();
 
@@ -248,12 +249,19 @@ void AStellarWorld::EnsureBuilt()
 		};
 		Clear(0, 0, 25);
 		Clear(140, 38, 26);
-		Clear(330, -150, 30);
+		Clear(1200, -650, 30);
 		Rocks->AddClearing(MegastructureBase, 900);
 	}
 
 	if (!FParse::Param(FCommandLine::Get(), TEXT("notestsite")))
+	{
 		BuildTestSite();
+		if (!FParse::Param(FCommandLine::Get(), TEXT("nofrontier")))
+		{
+			Frontier = GetWorld()->SpawnActor<AExcavationFrontier>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
+			Frontier->Setup(this);
+		}
+	}
 }
 
 void AStellarWorld::BuildTestSite()
@@ -412,9 +420,9 @@ void AStellarWorld::PlaceStandIns()
 	};
 	Make(7, 1.6, 0, 0.05, &StandIns::Person);
 	Make(12, -2.4, 15, 0.05, &StandIns::Rover);
-	USceneComponent* Crawler = Make(140, 38, -25, 0.3, &StandIns::DrillCrawler);
-	USceneComponent* Walker = Make(330, -150, 35, 0.6, &StandIns::WalkingFactory);
-	AddDust(Crawler, 1.0);
+	USceneComponent* Crawler = nullptr; // The drill now belongs to the working excavation site.
+	USceneComponent* Walker = Make(1200, -650, 35, 0.6, &StandIns::WalkingFactory);
+	if (Crawler) AddDust(Crawler, 1.0);
 	AddDust(Walker, 2.0);
 	Ambience->Setup(Walker, Crawler);
 	// The megastructure needs ground flat across 1.6 km, or it stands half buried in a dune: the
@@ -507,7 +515,18 @@ void AStellarWorld::UpdateHaze()
 	const double Ground = Terrain->GetTerrain().Field.Height(Cam.GetSafeNormal());
 	const double Depth = (R + Ground) - Cam.Length();
 	// Full haze within 6 km of the site and below 1.5 km; gone by 20 km away or 6 km up.
-	const float Open = float(1.0 - FMath::SmoothStep(2.0, 8.0, Depth));
+	float Open = float(1.0 - FMath::SmoothStep(2.0, 8.0, Depth));
+	// An open quarry is below the original heightfield too. Probe its edited overhead, at 4 Hz.
+	if(Depth>2 && Depth<45 && FromSite<600)
+	{
+		const double Now=FPlatformTime::Seconds();
+		if(Now-SkyProbeAt>.25)
+		{
+			SkyProbeAt=Now;FVector3d Hit;
+			QuarryOpen=Terrain->GetTerrain().Trace(Cam,Cam.GetSafeNormal(),Depth+5,Terrain->GetEdits(),Hit)?0.f:1.f;
+		}
+		Open=QuarryOpen;
+	}
 	// The wind follows the same test: full in the open, a muffled draught underground.
 	Ambience->SetListener(Open, Altitude);
 	const float W = float((1.0 - FMath::SmoothStep(6000.0, 20000.0, FromSite)) * (1.0 - FMath::SmoothStep(1500.0, 6000.0, Altitude))) * Open;

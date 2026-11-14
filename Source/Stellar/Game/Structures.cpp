@@ -515,7 +515,11 @@ void AStructuresActor::Describe(EStructureType Type, TArray<FBoxSpec>& Out) cons
 		Add(ConcreteDark, FVector(0, 0, -0.2), FVector(6.4, 6.4, 1.0));
 		Add(Concrete, FVector(0, 0, 2.3), FVector(6, 6, 4.2));
 		Add(Steel, FVector(3.02, 0, 1.6), FVector(0.06, 3.2, 3.0)); // the loading door
-		Add(Accent, FVector(0, 0, 3.6), FVector(6.04, 6.04, 0.35));
+		Add(Accent, FVector(0, 0, 3.6), FVector(6.04, 6.04, 0.16));
+		Add(Steel,FVector(3.6,0,3.65),FVector(1.8,4.6,.16));
+		for(double Y:{-2.2,2.2})Add(Steel,FVector(4.2,Y,1.8),FVector(.12,.12,3.6));
+		Add(Steel,FVector(-1,-3.03,1.7),FVector(.9,.07,2.05));
+		for(int32 I=0;I<7;++I)Add(Steel,FVector(-1.7+I*.3,3.04,2.8),FVector(.08,.06,.65));
 		Add(Lamp, FVector(3.05, 0, 3.25), FVector(0.05, 1.4, 0.12));
 		break;
 	case EStructureType::Beacon:
@@ -526,7 +530,18 @@ void AStructuresActor::Describe(EStructureType Type, TArray<FBoxSpec>& Out) cons
 		break;
 	case EStructureType::Refinery:
 		Add(ConcreteDark, FVector(0, 0, -0.2), FVector(8, 5, 1.0));
-		Add(Concrete, FVector(-0.5, 0, 2.2), FVector(6, 4.4, 3.8));
+		// Refractory core within an exposed service frame, not a solid concrete cabinet.
+		Add(ConcreteDark,FVector(-.4,0,2),FVector(3.2,2.7,3.3));
+		for(double X:{-3.,2.})for(double Y:{-2.1,2.1})
+			Add(Steel,FVector(X,Y,2.2),FVector(.22,.22,3.6));
+		for(double Y:{-2.1,2.1})
+		{
+			Add(Steel,FVector(-.5,Y,4),FVector(6,.24,.22));
+			Add(Steel,FVector(-.5,Y,1),FVector(6,.24,.18));
+			Add(Steel,FVector(-.5,Y,1.9),FVector(5,.07,.07));
+			for(int32 I=0;I<9;++I)Add(Steel,FVector(-2.3+I*.42,Y*.9,3.3),FVector(.07,.3,.9));
+		}
+		Add(Accent,FVector(.6,-1.4,2.1),FVector(1,.08,2));
 		Add(Accent, FVector(-0.5, 0, 3.6), FVector(6.04, 4.44, 0.3));
 		Add(Steel, FVector(-1.5, 0.9, 4.6), FVector(1.2, 1.2, 5.0));
 		Add(Accent, FVector(-1.5, 0.9, 7.0), FVector(1.3, 1.3, 0.2));
@@ -1128,8 +1143,18 @@ uint32 AStructuresActor::PlaceRoadPaid(const FRoadCheck& Check, FInventory& Bag,
 
 bool AStructuresActor::RemoveRoad(uint32 Id)
 {
-	if (!Roads.Remove(Id))
-		return false;
+	const FRoad* Road=Roads.Find(Id);
+	if(!Road)return false;
+	for(const auto& H:Haulers.All())
+	{
+		const FVector3d D=H.Position-Road->Start;
+		const FVector3d Side=H.Position.GetSafeNormal().Cross(H.Heading);
+		const double Extra=FHaulerSet::Length*.5*FMath::Abs(H.Heading.Dot(Road->Axis()))+1.25*FMath::Abs(Side.Dot(Road->Axis()));
+		const double Lateral=FHaulerSet::Length*.5*FMath::Abs(H.Heading.Dot(Road->Right()))+1.25*FMath::Abs(Side.Dot(Road->Right()));
+		const double Along=D.Dot(Road->Axis());
+		if(Along>=-Extra && Along<=Road->Length()+Extra && FMath::Abs(D.Dot(Road->Right()))<=Road->Width*.5+Lateral && FMath::Abs(D.Dot(Road->Up()))<3)return false;
+	}
+	if (!Roads.Remove(Id)) return false;
 	RemoveRoadVisuals(Id);
 	return true;
 }
@@ -1149,7 +1174,7 @@ bool AStructuresActor::RemoveRoadPaid(uint32 Id, FInventory& Bag, bool bFree, FS
 		OutWhy = FString::Printf(TEXT("pockets too full for the refund (%s)"), *Construction::Describe(Refund));
 		return false;
 	}
-	RemoveRoad(Id);
+	if(!RemoveRoad(Id)) { OutWhy=TEXT("road occupied - move or reassign the hauler first");return false; }
 	Construction::Receive(Bag, Refund);
 	OutWhy = Refund.Num() > 0 ? FString::Printf(TEXT("recovered %s"), *Construction::Describe(Refund)) : FString();
 	return true;

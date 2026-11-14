@@ -8,7 +8,11 @@ using Stellar::UU;
 
 void FKit::Add(UStaticMesh *Mesh, UMaterialInterface *M, const FTransform &T)
 {
-	const bool bDetail = T.GetScale3D().GetAbsMax() < .2;
+	if (!Mesh || !M)
+		return;
+	const FVector Size = T.GetScale3D().GetAbs();
+	const bool bDetail =
+		Mesh == Meshes.Grating || Size.GetAbsMax() < .2 || (FMath::Min3(Size.X, Size.Y, Size.Z) < .12 && Size.GetAbsMax() < 3.);
 	auto &Group = bDetail ? DetailBatches : Batches;
 	UInstancedStaticMeshComponent *&C = Group.FindOrAdd(TPair<UStaticMesh *, UMaterialInterface *>(Mesh, M));
 	if (C == nullptr)
@@ -19,11 +23,24 @@ void FKit::Add(UStaticMesh *Mesh, UMaterialInterface *M, const FTransform &T)
 		C->SetMaterial(0, M);
 		C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		C->SetCastShadow(!bDetail);
+		C->SetCullDistances(0, int32((bDetail ? 500.0 : 12000.0) * UU));
+		C->bAffectDistanceFieldLighting = !bDetail;
+		C->SetVisibleInRayTracing(!bDetail);
 		C->SetCanEverAffectNavigation(false);
 		C->SetupAttachment(Parent);
-		C->RegisterComponent();
 	}
-	C->AddInstance(T, false);
+	Pending.FindOrAdd(C).Add(T);
+}
+
+FKit::~FKit()
+{
+	// Publish each complete mesh/material batch once. Thousands of facade panes do not issue
+	// thousands of registered-component updates during scene construction.
+	for (auto &Batch : Pending)
+	{
+		Batch.Key->AddInstances(Batch.Value, false, false, false);
+		Batch.Key->RegisterComponent();
+	}
 }
 
 void FKit::Box(UMaterialInterface *M, const FVector &Centre, const FVector &Size, const FRotator &Rotation)
@@ -46,15 +63,57 @@ void FKit::Ball(UMaterialInterface *M, const FVector &Centre, double Radius)
 	Add(Meshes.Sphere, M, FTransform(FRotator::ZeroRotator, Centre * UU, FVector(Radius * 2)));
 }
 
+void FKit::Mesh(UStaticMesh *Shape, UMaterialInterface *M, const FVector &Centre, const FVector &Size, const FRotator &Rotation)
+{
+	if (Shape)
+		Add(Shape, M, FTransform(Rotation, Centre * UU, Size));
+}
+void FKit::BeamBetween(UMaterialInterface *M, const FVector &A, const FVector &B, double Width)
+{
+	const FVector D = B - A;
+	Mesh(Meshes.Beam ? Meshes.Beam : Meshes.Cube, M, (A + B) * 0.5, FVector(Width, Width, D.Length()),
+		 FRotationMatrix::MakeFromZ(D).Rotator());
+}
+void FKit::PipeBetween(UMaterialInterface *M, const FVector &A, const FVector &B, double Radius)
+{
+	const FVector D = B - A;
+	Cyl(M, (A + B) * 0.5, Radius, D.Length(), FRotationMatrix::MakeFromZ(D).Rotator());
+}
+void FKit::Rail(UMaterialInterface *M, const FVector &A, const FVector &B)
+{
+	const int32 Count = FMath::Max(1, FMath::CeilToInt(FVector::Dist(A, B) / 2.0));
+	for (int32 I = 0; I <= Count; ++I)
+	{
+		const FVector P = FMath::Lerp(A, B, double(I) / Count);
+		PipeBetween(M, P, P + FVector(0, 0, 1.1), .035);
+	}
+	PipeBetween(M, A + FVector(0, 0, 1.1), B + FVector(0, 0, 1.1), .035);
+	PipeBetween(M, A + FVector(0, 0, .55), B + FVector(0, 0, .55), .025);
+}
+void FKit::ServiceDeck(UMaterialInterface *Floor, UMaterialInterface *Frame, const FVector &Centre, double Length, double Width)
+{
+	const int32 Tiles = FMath::CeilToInt(Length);
+	for (int32 I = 0; I < Tiles; ++I)
+		Mesh(Meshes.Grating ? Meshes.Grating : Meshes.Cube, Floor, Centre + FVector(-Length * .5 + (I + .5) * Length / Tiles, 0, 0),
+			 FVector(Length / Tiles, Width, .12));
+	for (double S : {-1., 1.})
+	{
+		BeamBetween(Frame, Centre + FVector(-Length * .5, S * Width * .5, -.13), Centre + FVector(Length * .5, S * Width * .5, -.13), .18);
+		Rail(Frame, Centre + FVector(-Length * .5, S * Width * .5, .08), Centre + FVector(Length * .5, S * Width * .5, .08));
+	}
+}
+
 void FKit::Greeble(UMaterialInterface *M, const FVector &FaceCentre, const FVector &Normal, const FVector &Across1, const FVector &Across2,
 				   int32 Count, double MaxSize, FRandomStream &Rng)
 {
 	// Panels, boxes and vents standing a little proud of a face: the "readable mechanism" detail.
-	const FRotator Frame = FRotationMatrix::MakeFromXZ(Normal, FMath::Abs(Normal.Z) < 0.9 ? FVector::UpVector : FVector::ForwardVector).Rotator();
+	const FRotator Frame =
+		FRotationMatrix::MakeFromXZ(Normal, FMath::Abs(Normal.Z) < 0.9 ? FVector::UpVector : FVector::ForwardVector).Rotator();
 	for (int32 I = 0; I < Count; I++)
 	{
 		const FVector At = FaceCentre + Across1 * Rng.FRandRange(-1, 1) + Across2 * Rng.FRandRange(-1, 1);
-		const double A = Rng.FRandRange(0.2, 1.0) * MaxSize, B = Rng.FRandRange(0.2, 1.0) * MaxSize, D = Rng.FRandRange(0.05, 0.35) * MaxSize;
+		const double A = Rng.FRandRange(0.2, 1.0) * MaxSize, B = Rng.FRandRange(0.2, 1.0) * MaxSize,
+					 D = Rng.FRandRange(0.05, 0.35) * MaxSize;
 		// Size along the face's normal is the depth; the frame's X is the normal.
 		Box(M, At + Normal.GetSafeNormal() * D * 0.5, FVector(D, A, B), Frame);
 	}
@@ -93,68 +152,92 @@ void StandIns::Rover(FKit &K, const FStandInPalette &P)
 	K.Box(P.Accent, FVector(0.651, 0, 0.5), FVector(0.01, 0.6, 0.05));
 }
 
+// Deliberate load-bearing members and repeated assemblies; no random facade greebles.
+void StandIns::DrillChassis(FKit &K, const FStandInPalette &P)
+{
+	for (double Y : {-6.0, 6.0})
+	{
+		K.BeamBetween(P.SteelDark, FVector(-13, Y, 3.0), FVector(11, Y, 3.0), 1.0);
+		for (double X : {-11.0, -6.0, -1.0, 4.0, 9.0})
+		{
+			K.Mesh(K.GetMeshes().Tire, P.Rubber, FVector(X, Y, 2.5), FVector(4.5, 1.4, 4.5));
+			K.Mesh(K.GetMeshes().Wheel, P.Steel, FVector(X, Y * 1.115, 2.5), FVector(4.1, .65, 4.1));
+			K.PipeBetween(P.Steel, FVector(X, Y, 3), FVector(X + 1, Y, 4.4), .16);
+		}
+		for (int32 I = 0; I < 21; ++I)
+			for (double Z : {.22, 4.8})
+				K.Mesh(K.GetMeshes().Tread, P.SteelDark, FVector(-11 + I, Y, Z), FVector(.96, 2.3, .36), FRotator(Z < 1 ? 180 : 0, 0, 0));
+		for (double X : {-11.0, 9.0})
+			for (int32 I = 0; I < 9; ++I)
+			{
+				const double A = (-90 + I * 22.5) * UE_DOUBLE_PI / 180;
+				K.Mesh(K.GetMeshes().Tread, P.SteelDark,
+					   FVector(X + (X < 0 ? -1 : 1) * 2.25 * FMath::Cos(A), Y, 2.5 + 2.25 * FMath::Sin(A)), FVector(.92, 2.3, .36),
+					   FRotator((X < 0 ? -1 : 1) * (-I * 22.5 + 180), 0, 0));
+			}
+	}
+	for (double X : {-11., -5., 1., 7.})
+	{
+		K.BeamBetween(P.SteelDark, FVector(X, -6, 4.4), FVector(X, 6, 4.4), .6);
+		for (double S : {-1., 1.})
+		{
+			K.BeamBetween(P.Steel, FVector(X, S * 4.0, 4.5), FVector(X + 2.5, S * 4.0, 10), .3);
+			K.BeamBetween(P.Steel, FVector(X + 2.5, S * 4.0, 4.5), FVector(X, S * 4.0, 10), .2);
+		}
+	}
+	// Discrete generator skids, radiators and tanks leave the central mechanism visible.
+	for (double X : {-10., -5., 0.})
+	{
+		K.Box(P.Paint, FVector(X, -2.5, 7.1), FVector(3.7, 3.4, 4.5));
+		K.Box(P.SteelDark, FVector(X, -4.23, 7.4), FVector(2.9, .12, 2.6));
+		for (int32 J = 0; J < 8; ++J)
+			K.Box(P.Steel, FVector(X, -4.34, 6.35 + J * .28), FVector(2.8, .12, .08));
+		K.Cyl(P.Steel, FVector(X, 2.1, 7.7), 1.25, 4.0, FRotator(90, 0, 0));
+		for (double S : {-1., 1.})
+			K.Cyl(P.PaintDark, FVector(X + S * 1.9, 2.1, 7.7), 1.34, .13, FRotator(90, 0, 0));
+	}
+	K.ServiceDeck(P.SteelDark, P.Steel, FVector(-2, -5, 5.6), 24, 1.5);
+	K.ServiceDeck(P.SteelDark, P.Steel, FVector(-2, 5, 5.6), 24, 1.5);
+	// A 2 m service door, a 1.1 m handrail, and normal-sized stair treads anchor scale.
+	K.Box(P.PaintDark, FVector(-11, 0, 10.5), FVector(4.5, 5.4, 3.1));
+	K.Box(P.Window, FVector(-8.72, 0, 10.8), FVector(.08, 4.5, 1.25));
+	K.Box(P.SteelDark, FVector(-11, -2.73, 10), FVector(.9, .06, 2.05));
+	for (int32 I = 0; I < 32; ++I)
+		K.Box(P.Steel, FVector(-23 + I * .28, -5, .175 + I * .175), FVector(.29, 1.2, .12));
+	K.PipeBetween(P.Steel, FVector(-23, -5.65, 1.2), FVector(-14.32, -5.65, 6.6), .035);
+	for (double Y : {-1.8, 1.8})
+	{
+		K.Cyl(P.Rust, FVector(-5, Y, 12.4), .4, 7);
+		K.Cyl(P.SteelDark, FVector(-5, Y, 16), .62, .25);
+		K.Plume(FVector(-5, Y, 16.2), FKit::EPlume::Smoke, .6);
+	}
+	// Cutter thrust bridge, hydraulic rams and three parallel feed/cooling pipes.
+	for (double Y : {-2.8, 2.8})
+	{
+		K.BeamBetween(P.SteelDark, FVector(-2, Y, 5.8), FVector(13, Y, 5.8), .65);
+		K.PipeBetween(P.PaintDark, FVector(2, Y, 7.2), FVector(10, Y, 7.2), .32);
+		K.PipeBetween(P.Steel, FVector(8, Y, 7.2), FVector(15, Y, 7.2), .17);
+	}
+	for (int32 I = 0; I < 3; ++I)
+		K.PipeBetween(P.Rubber, FVector(-7, 3.8, 8 + I * .22), FVector(12, 3.8, 8 + I * .22), .075);
+	K.Box(P.Accent, FVector(-1, -4.3, 9.2), FVector(18, .08, .18));
+	for (double Y : {-4.6, 4.6})
+		K.Box(P.Lamp, FVector(10, Y, 6.6), FVector(.14, .55, .16));
+}
+void StandIns::DrillHead(FKit &K, const FStandInPalette &P)
+{
+	K.Mesh(K.GetMeshes().Cutter, P.Steel, FVector(0, 0, 0), FVector(8, 8, 6), FRotator(90, 0, 0));
+	K.Cyl(P.SteelDark, FVector(-2.8, 0, 0), 3.8, .45, FRotator(90, 0, 0));
+	for (int32 I = 0; I < 20; ++I)
+	{
+		const double A = I * UE_DOUBLE_TWO_PI / 20;
+		K.Cyl(P.PaintDark, FVector(-3.1, 3.35 * FMath::Cos(A), 3.35 * FMath::Sin(A)), .14, .23, FRotator(90, 0, 0));
+	}
+}
 void StandIns::DrillCrawler(FKit &K, const FStandInPalette &P)
 {
-	// A tracked drill crawler, 34 m long, 17 m tall (board images 9 and 11): two track units, a
-	// worn hull, a spiral-toothed drill head, stacks, tanks, railings and work lights.
-	FRandomStream Rng(9);
-	for (int32 S = -1; S <= 1; S += 2)
-	{
-		const double Y = 7 * S;
-		K.Box(P.SteelDark, FVector(0, Y, 2.6), FVector(26, 4.4, 4.4));
-		for (int32 End = -1; End <= 1; End += 2)
-			K.Cyl(P.Rubber, FVector(13 * End, Y, 2.5), 2.45, 4.6, FRotator(0, 0, 90));
-		for (int32 I = 0; I < 26; I++)
-		{
-			K.Box(P.Rubber, FVector(-12.5 + I, Y, 4.95), FVector(0.75, 4.7, 0.32));
-			K.Box(P.Rubber, FVector(-12.5 + I, Y, 0.16), FVector(0.75, 4.7, 0.32));
-		}
-		for (int32 I = 0; I < 7; I++)
-			K.Cyl(P.Steel, FVector(-10.5 + I * 3.5, Y + 2.35 * S, 1.3), 0.95, 0.3, FRotator(0, 0, 90));
-		K.Greeble(P.Steel, FVector(0, Y + 2.25 * S, 3.4), FVector(0, S, 0), FVector(11, 0, 0), FVector(0, 0, 0.8), 14, 1.2, Rng);
-	}
-	// Hull.
-	K.Box(P.Paint, FVector(-1, 0, 8.2), FVector(24, 11, 6.4));
-	K.Box(P.Paint, FVector(12.6, 0, 7.6), FVector(5.5, 11, 5.0), FRotator(-28, 0, 0));
-	K.Box(P.PaintDark, FVector(-3, 0, 12.7), FVector(16, 9, 2.6));
-	K.Box(P.Accent, FVector(-1, 0, 5.1), FVector(24.1, 11.1, 0.35));
-	for (int32 S = -1; S <= 1; S += 2)
-	{
-		K.Greeble(P.PaintDark, FVector(-1, 5.5 * S, 8.4), FVector(0, S, 0), FVector(11, 0, 0), FVector(0, 0, 2.6), 36, 1.6, Rng);
-		K.Box(P.Rust, FVector(-6, 4.6 * S, 11.6), FVector(8, 0.1, 1.0)); // a rust run under the deck
-	}
-	// Cabin with windows.
-	K.Box(P.PaintDark, FVector(5, 3, 15.4), FVector(4.2, 4.2, 3.6));
-	K.Box(P.Window, FVector(7.12, 3, 15.8), FVector(0.06, 3.6, 1.3));
-	K.Box(P.Window, FVector(5, 5.12, 15.8), FVector(3.6, 0.06, 1.3));
-	// Drill head: mount, cone with a helix of teeth.
-	K.Cyl(P.SteelDark, FVector(16.5, 0, 7.6), 3.1, 3.4, FRotator(-90, 0, 0));
-	K.Cone(P.Steel, FVector(23.6, 0, 7.6), 5.4, 11, FRotator(-90, 0, 0));
-	for (int32 I = 0; I < 48; I++)
-	{
-		const double T = I / 48.0;
-		const double X = 18.4 + T * 10.4, R = 5.3 * (1 - T) + 0.25, A = T * 5 * UE_DOUBLE_PI * 2;
-		const FVector At(X, R * FMath::Cos(A), 7.6 + R * FMath::Sin(A));
-		K.Box(P.SteelDark, At, FVector(0.9, 0.5, 0.9), FRotator(0, 0, FMath::RadiansToDegrees(A)));
-	}
-	// Stacks, tanks, railings and lights.
-	for (int32 S = -1; S <= 1; S += 2)
-	{
-		K.Cyl(P.Rust, FVector(-9, 3 * S, 16.2), 0.55, 6.5);
-		K.Cyl(P.SteelDark, FVector(-9, 3 * S, 19.5), 0.65, 0.4);
-		K.Plume(FVector(-9, 3 * S, 19.8), FKit::EPlume::Smoke, 1.3);
-		// Dust thrown up behind each track unit, as if it had just crawled forward.
-		K.Plume(FVector(-15, 7 * S, 0.6), FKit::EPlume::Dust, 1.0);
-		K.Cyl(P.Rust, FVector(-6, 4.6 * S, 13.8), 1.3, 8, FRotator(-90, 0, 0));
-	}
-	for (int32 I = 0; I <= 8; I++)
-		for (int32 S = -1; S <= 1; S += 2)
-			K.Box(P.Steel, FVector(-11 + I * 2, 4.4 * S, 14.6), FVector(0.07, 0.07, 1.1));
-	for (int32 S = -1; S <= 1; S += 2)
-		K.Box(P.Steel, FVector(-3, 4.4 * S, 15.15), FVector(16, 0.06, 0.06));
-	for (int32 I = -1; I <= 1; I++)
-		K.Box(P.Lamp, FVector(15.2, 3 * I, 11.3), FVector(0.15, 0.9, 0.45));
-	K.Box(P.Lamp, FVector(7.2, 1.2, 17.4), FVector(0.15, 0.6, 0.3));
+	DrillChassis(K, P);
+	K.Mesh(K.GetMeshes().Cutter, P.Steel, FVector(18.5, 0, 5), FVector(8, 8, 6), FRotator(90, 0, 0));
 }
 
 void StandIns::WalkingFactory(FKit &K, const FStandInPalette &P)
@@ -206,7 +289,13 @@ void StandIns::Megastructure(FKit &K, const FStandInPalette &P)
 	const double Face = -210;
 	for (int32 Row = 0; Row < 6; Row++)
 		for (int32 I = 0; I < 40; I++)
-			K.Box(P.Window, FVector(Face - 1, -780 + I * 40, 52 + Row * 30), FVector(3, 26, 11));
+		{
+			K.Box(P.SteelDark, FVector(Face - 1, -780 + I * 40, 52 + Row * 30), FVector(3, 27, 12));
+			for (int32 Floor = 0; Floor < 3; ++Floor)
+				for (int32 Win = 0; Win < 8; ++Win)
+					K.Box((Win + I + Row) % 5 == 0 ? P.Lamp : P.Window,
+						  FVector(Face - 2.6, -791 + I * 40 + Win * 3.1, 48 + Row * 30 + Floor * 3.6), FVector(.08, 1.7, 1.6));
+		}
 	for (int32 I = 0; I < 17; I++)
 		K.Box(P.ConcreteDark, FVector(Face - 12, -800 + I * 100, 150), FVector(24, 9, 300));
 	K.Box(P.Accent, FVector(Face - 2, 0, 232), FVector(4, 1600, 14));

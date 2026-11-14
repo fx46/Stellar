@@ -36,6 +36,7 @@ class STELLAR_API AStellarAutomation : public AActor
 	using FStep = TFunction<bool(double Dt)>;
 
 	void BuildShots();
+	void BuildFrontierGate();
 	void BuildVisualBench();
 	void WriteVisualBench();
 	void BuildTrial();
@@ -58,6 +59,7 @@ class STELLAR_API AStellarAutomation : public AActor
 	bool bVisualBench = false;
 	bool bQuickBench = false;
 	bool bGate = false;
+	bool bFrontierGate = false;
 	/** The gate run's state: the chain's structure and hauler IDs, iron bookkeeping, notes. */
 	struct FGateState
 	{

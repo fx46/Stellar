@@ -52,20 +52,22 @@ AStellarAutomation::AStellarAutomation()
 
 void AStellarAutomation::StartIfRequested(UWorld *World)
 {
-	FString Shots, Trial, Visual, Quick, GateDir;
+	FString Shots, Trial, Visual, Quick, GateDir, FrontierDir;
+	const bool bFrontier=FParse::Value(FCommandLine::Get(),TEXT("-frontier="),FrontierDir);
 	const bool bQuick = FParse::Value(FCommandLine::Get(), TEXT("-quickbench="), Quick);
 	const bool bGateRun = FParse::Value(FCommandLine::Get(), TEXT("-gate="), GateDir);
 	const bool bVisual = FParse::Value(FCommandLine::Get(), TEXT("-visualbench="), Visual);
 	const bool bShots = FParse::Value(FCommandLine::Get(), TEXT("-shots="), Shots);
 	const bool bTrialRun = FParse::Value(FCommandLine::Get(), TEXT("-trial="), Trial);
-	if (!bShots && !bTrialRun && !bVisual && !bQuick && !bGateRun)
+	if (!bShots && !bTrialRun && !bVisual && !bQuick && !bGateRun && !bFrontier)
 		return;
 	AStellarAutomation *A = World->SpawnActor<AStellarAutomation>();
+	A->bFrontierGate=bFrontier;
 	A->bGate = bGateRun;
 	A->bQuickBench = bQuick && !bGateRun;
 	A->bTrial = bTrialRun && !bQuick && !bGateRun;
-	A->bVisualBench = bVisual && !bQuick && !bGateRun;
-	A->Folder = bGateRun ? GateDir : bQuick ? Quick : bVisual ? Visual : bTrialRun ? Trial : Shots;
+	A->bVisualBench = bFrontier || (bVisual && !bQuick && !bGateRun);
+	A->Folder = bFrontier ? FrontierDir : bGateRun ? GateDir : bQuick ? Quick : bVisual ? Visual : bTrialRun ? Trial : Shots;
 	IFileManager::Get().MakeDirectory(*A->Folder, true);
 	A->Started = FPlatformTime::Seconds();
 }
@@ -138,7 +140,9 @@ void AStellarAutomation::Tick(float DeltaSeconds)
 	if (Steps.Num() == 0)
 	{
 		P->SetAutomated(true);
-		if (bGate)
+		if (bFrontierGate)
+			BuildFrontierGate();
+		else if (bGate)
 			BuildGate();
 		else if (bQuickBench)
 			BuildQuickBench();
@@ -198,7 +202,7 @@ void AStellarAutomation::Finish()
 		WriteGateReport();
 	UE_LOG(LogStellar, Log, TEXT("Automation finished (%s)"),
 		   bTrial ? (bAllPass ? TEXT("trial: ALL PASS") : TEXT("trial: FAILURES")) : TEXT("shots"));
-	FPlatformMisc::RequestExit(false);
+	FPlatformMisc::RequestExitWithStatus(false, (bTrial || bGate || bFrontierGate) && !bAllPass ? 1 : 0);
 }
 
 // ---------------- the visual gate ----------------
@@ -747,7 +751,7 @@ void AStellarAutomation::BuildVisualBench()
 
 void AStellarAutomation::WriteVisualBench()
 {
-	FString Md = TEXT("# Visual performance benchmark\n\n1600 x 900, Development, identical cameras; four seconds warm-up followed by eight seconds "
+	FString Md = TEXT("# Visual performance benchmark\n\n1600 x 900, Development, identical cameras; three seconds warm-up and four seconds for frontier views; other views use four seconds warm-up and eight seconds "
 					  "sampling per view. Screenshot readback is outside measurement. GPU values are hardware timestamp durations reported by the "
 					  "RHI (n/a when unavailable).\n\n| View | wall p50 / p95 / max ms | GPU p50 / p95 ms | frames |\n|---|---|---|---|\n");
 	FString Csv = TEXT("view,frame,wall_ms,gpu_ms\n");

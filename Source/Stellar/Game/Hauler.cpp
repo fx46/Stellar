@@ -462,6 +462,18 @@ void FHaulerSet::Tick(double Dt, FFactory& Factory, const FStructureSet& Structu
 			for (TPair<uint64, double>& P : H.Held)
 				P.Value = bInFirst ? H.Route.Legs[0].EndS() : -1.0;
 			H.Held.RemoveAll([](const TPair<uint64, double>& P) { return P.Value < 0; });
+			// Restore/replan may begin inside a crossing, before any new route boundary.
+			// Claim the physically occupied node before approaching haulers request it.
+			for(int32 N=0;N<Graph.Nodes().Num();++N)
+			{
+				const auto& Node=Graph.Nodes()[N];
+				const double Reach=Node.Radius+Length*.5-.1;
+				if(!Node.IsJunction() || FVector3d::DistSquared(H.Position,Node.Position)>=Reach*Reach)continue;
+				double Exit=0;
+				while(Exit<H.Route.Length() && FVector3d::DistSquared(H.Route.At(Exit),Node.Position)<FMath::Square(Reach+.6)) Exit+=.5;
+				H.Held.Add({LaneZones::Make(LaneZones::Node,uint32(N)),Exit});
+			}
+
 		}
 		else
 		{

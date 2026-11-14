@@ -1,0 +1,234 @@
+#include "Game/StellarAutomation.h"
+#include "Engine/World.h"
+#include "Game/StellarWorld.h"
+#include "Game/ExcavationFrontier.h"
+#include "Game/Structures.h"
+#include "Game/Factory.h"
+#include "Player/AstronautPawn.h"
+#include "Terrain/PlanetTerrainActor.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
+#include "Misc/CommandLine.h"
+#include "GameFramework/PlayerController.h"
+
+void AStellarAutomation::BuildFrontierGate()
+{
+	AStellarWorld *W = Pawn()->GetPlanet();
+	auto *F = W->GetFrontier();
+	auto *St = W->GetStructures();
+	if (!F)
+	{
+		Check(false, TEXT("frontier exists"));
+		return;
+	}
+	AAstronautPawn *P = Pawn();
+	auto *T = P->GetTerrain();
+	P->SetCleanCapture(true);
+	P->GetWorld()->GetFirstPlayerController()->ConsoleCommand(TEXT("showhud 0"));
+	F->SetEnabled(false);
+	auto View = [&](const TCHAR *Name, TFunction<void()> Move)
+	{
+		Steps.Add(Do(Move));
+		Steps.Add(WaitIdle(3));
+		Steps.Add(Do(
+			[this, Name]()
+			{
+				VisualAt = VisualSamples.AddDefaulted();
+				VisualSamples.Last().Name = Name;
+			}));
+		Steps.Add([this](double) { return StepTime >= 4.; });
+		Steps.Add(Do([this]() { VisualAt = INDEX_NONE; }));
+		Steps.Add(Shot(Name));
+	};
+	FString Only;
+	FParse::Value(FCommandLine::Get(), TEXT("-frontierview="), Only);
+	if (!Only.IsEmpty())
+	{
+		if (Only == TEXT("overview"))
+			View(TEXT("00_overview"),
+				 [P, F, W]()
+				 {
+					 W->SetSun(40, 105);
+					 P->DirectFreeCam(F->At(-45, 40, 35), F->At(5, 0, 6));
+				 });
+		else if (Only == TEXT("landscape"))
+			View(TEXT("06_valley"),
+				 [P, F, W, T]()
+				 {
+					 W->SetSun(32, 300);
+					 const auto Rim = T->GetTerrain().SurfaceAt(F->At(-18, -22, 0));
+					 P->DirectWalk(Rim, (F->At(8, 0, 5) - Rim).GetSafeNormal(), -18);
+				 });
+		else if (Only == TEXT("planning"))
+			View(TEXT("04_planning"), [P, F, W]() { P->DirectPlanning(W->GetTestSite().At(-8, -45, 0), 210, -53, W->SiteForward); });
+		else if (Only == TEXT("cavern"))
+			View(TEXT("05_cavern"),
+				 [P, W]()
+				 {
+					 const auto &S = W->GetTestSite();
+					 P->DirectFreeCam(S.Chamber - S.Forward * 3 - S.Right * 2 + S.Up * 1.75, S.Chamber + S.Forward * 2 + S.Up * 2);
+				 });
+		else if (Only == TEXT("deck"))
+			View(TEXT("03_service_deck"), [P, F]() { P->DirectFreeCam(F->At(-15, 10, 4.75), F->At(23, 0, 6)); });
+		else
+			View(TEXT("01_daylight"),
+				 [P, F, W]()
+				 {
+					 W->SetSun(36, 300);
+					 P->DirectFreeCam(F->At(-14, -17, 2.0), F->At(7, 0, 6));
+				 });
+		return;
+	}
+	View(TEXT("01_daylight"),
+		 [P, F, W]()
+		 {
+			 W->SetSun(36, 300);
+			 P->DirectFreeCam(F->At(-14, -17, 2.0), F->At(7, 0, 6));
+		 });
+	Steps.Add(Do(
+		[this, F, St]()
+		{
+			Check(FVector3d::Dist(Pawn()->EyePosition(), F->At(-14, -17, 2.0)) < .02,
+				  TEXT("walking-height camera remains in the excavated forecourt"));
+			Check(F->NumBatches() < 60, TEXT("detailed frontier stays below 60 instanced batches"));
+			Check(St->NumHaulerComponents() <= St->GetHaulers().All().Num() * 12, TEXT("detailed haulers stay within 12 components each"));
+			UE_LOG(LogTemp, Display, TEXT("Frontier presentation: %d haulers, %d components"), St->GetHaulers().All().Num(),
+				   St->NumHaulerComponents());
+			const auto &S = F->GetState();
+			Check(St->GetFactory().Find(S.OreDepot) != nullptr && St->GetFactory().Find(S.SpoilDepot) != nullptr,
+				  TEXT("physical loading bins exist"));
+			bool Route = false, SpoilRoute = false;
+			for (const auto &H : St->GetHaulers().All())
+				if (H.Source == S.OreDepot)
+				{
+					Route = H.Route.Legs.Num() > 0 || H.Task == EHaulerTask::Loading;
+				}
+			for (const auto &H : St->GetHaulers().All())
+				if (H.Source == S.SpoilDepot)
+					SpoilRoute = H.Route.Legs.Num() > 0 || H.Task == EHaulerTask::Loading;
+			Check(Route, TEXT("frontier hauler can reach its source over the graded roads"));
+			Check(SpoilRoute, TEXT("spoil hauler has a separate loading bay and a surface route"));
+			St->SetSimulationSpeed(6);
+			F->SetEnabled(true);
+		}));
+	Steps.Add([this, F](double) { return F->GetState().Advance >= 1.75 || StepTime > 30; });
+	Steps.Add(Do(
+		[this, F, T]()
+		{
+			Check(F->GetState().Advance >= 1.75, TEXT("drill advances through committed live terrain edits"));
+			Check(F->GetState().Produced > 0 && F->GetState().RemovedVolume > 0, TEXT("excavation produces real removed-volume freight"));
+			Check(T->Density(F->At(28, 0, 5)) > 0, TEXT("the planned tunnel changes the planet density"));
+		}));
+	Steps.Add(
+		[this, St](double)
+		{
+			int32 Ingots = 0;
+			for (const auto &N : St->GetFactory().Nodes())
+				Ingots += N.Input.Count(EItemType::IronIngot) + N.Output.Count(EItemType::IronIngot);
+			for (const auto &H : St->GetHaulers().All())
+				Ingots += H.Cargo.Count(EItemType::IronIngot);
+			return Ingots > 0 || StepTime > 75;
+		});
+	Steps.Add(Do(
+		[this, F, St]()
+		{
+			int32 Ingots = 0;
+			for (const auto &N : St->GetFactory().Nodes())
+				Ingots += N.Input.Count(EItemType::IronIngot) + N.Output.Count(EItemType::IronIngot);
+			for (const auto &H : St->GetHaulers().All())
+				Ingots += H.Cargo.Count(EItemType::IronIngot);
+			Check(Ingots > 0, TEXT("mined freight travels by hauler and is refined into ingots"));
+			auto RawUnits = [](const FInventory &I)
+			{
+				return int64(I.Count(EItemType::Stone)) + I.Count(EItemType::IronOre) + I.Count(EItemType::CopperOre) +
+					   I.Count(EItemType::Quartz) + I.Count(EItemType::CrushedIron) + I.Count(EItemType::CrushedCopper) +
+					   3LL * (I.Count(EItemType::IronIngot) + I.Count(EItemType::CopperIngot)) + 2LL * I.Count(EItemType::Silicon);
+			};
+			int64 Accounted = RawUnits(F->GetState().Buffer);
+			for (const auto &N : St->GetFactory().Nodes())
+			{
+				Accounted += RawUnits(N.Input) + RawUnits(N.Output);
+				if (Recipes::All().IsValidIndex(N.Running))
+					for (const auto &Input : Recipes::All()[N.Running].In)
+						Accounted += Input.Value;
+			}
+			for (const auto &H : St->GetHaulers().All())
+				Accounted += RawUnits(H.Cargo);
+			Check(Accounted == F->GetState().Produced,
+				  FString::Printf(TEXT("all drill freight accounted for through processing (%lld / %lld raw units)"), Accounted,
+								  F->GetState().Produced));
+
+			St->SetSimulationSpeed(1);
+			F->SetEnabled(false);
+		}));
+	Steps.Add(WaitIdle(1));
+	const auto Saved = MakeShared<FExcavationState>();
+	const FString Save = Folder / TEXT("frontier_scratch.bin");
+	Steps.Add(Do(
+		[this, P, F, Saved, Save]()
+		{
+			FString Error;
+			Check(P->SaveTo(Save, Error), TEXT("save committed terrain and frontier state: ") + Error);
+			*Saved = F->GetState();
+			F->SetEnabled(true);
+		}));
+	Steps.Add([this](double) { return StepTime > 4; });
+	Steps.Add(Do(
+		[this, P, F, Saved, Save]()
+		{
+			FString Error;
+			Check(P->LoadFrom(Save, Error), TEXT("restore the frontier save: ") + Error);
+			const auto &S = F->GetState();
+			bool Same = S.Advance == Saved->Advance && S.Produced == Saved->Produced && S.RemovedVolume == Saved->RemovedVolume;
+			for (int32 I = 0; I <= 42; ++I)
+				Same &= S.Buffer.Count(EItemType(I)) == Saved->Buffer.Count(EItemType(I));
+			Check(Same, TEXT("cut progress and every buffered freight item restore exactly"));
+			F->SetEnabled(false);
+		}));
+	View(TEXT("02_golden_hour"),
+		 [P, F, W]()
+		 {
+			 W->SetSun(18, 300);
+			 F->SetEnabled(true);
+			 P->DirectFreeCam(F->At(-14, -17, 2.0), F->At(7, 0, 6));
+		 });
+	Steps.Add(Do([F]() { F->SetEnabled(false); }));
+	View(TEXT("03_service_deck"), [P, F]() { P->DirectFreeCam(F->At(-15, 10, 4.75), F->At(23, 0, 6)); });
+	View(TEXT("04_planning"), [P, F, W]() { P->DirectPlanning(W->GetTestSite().At(-8, -45, 0), 210, -53, W->SiteForward); });
+	View(TEXT("05_cavern"),
+		 [P, W]()
+		 {
+			 const auto &S = W->GetTestSite();
+			 P->DirectFreeCam(S.Chamber - S.Forward * 3 - S.Right * 2 + S.Up * 1.75, S.Chamber + S.Forward * 2 + S.Up * 2);
+		 });
+	View(TEXT("06_valley"),
+		 [P, F, W, T]()
+		 {
+			 W->SetSun(32, 300);
+			 const FVector3d Rim = T->GetTerrain().SurfaceAt(F->At(-18, -22, 0));
+			 P->DirectWalk(Rim, (F->At(8, 0, 5) - Rim).GetSafeNormal(), -18);
+		 });
+	View(TEXT("07_hauler"),
+		 [P, F, St]()
+		 {
+			 St->SetSimulationSpeed(0);
+			 for (const auto &H : St->GetHaulers().All())
+				 if (H.Source == F->GetState().OreDepot)
+				 {
+					 const auto Up = H.Position.GetSafeNormal();
+					 const auto Side = Up.Cross(H.Heading).GetSafeNormal();
+					 P->DirectFreeCam(H.Position - H.Heading * 8 + Side * 2 + Up * 2.5, H.Position + Up * 1.4);
+					 break;
+				 }
+		 });
+	Steps.Add(Do([St]() { St->SetSimulationSpeed(1); }));
+	Steps.Add(Do(
+		[this]()
+		{
+			FString Report = TEXT("# Excavation frontier rendered gate\n\n");
+			for (const auto &C : Checks)
+				Report += C + TEXT("\n");
+			Report += bAllPass ? TEXT("\nALL PASS\n") : TEXT("\nFAILURES\n");
+			FFileHelper::SaveStringToFile(Report, *(Folder / TEXT("gate_report.md")));
+		}));
+}

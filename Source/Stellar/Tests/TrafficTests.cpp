@@ -6,6 +6,8 @@
 #include "Game/Hauler.h"
 #include "Game/Roads.h"
 #include "Game/Structures.h"
+#include "Serialization/BufferArchive.h"
+#include "Serialization/MemoryReader.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -446,6 +448,35 @@ bool FStellarTrafficDeadlock::RunTest(const FString&)
 	TestTrue(FString::Printf(TEXT("and the hauler waiting on it drives on (%s)"), *XAfter.Blocked),
 		XAfter.Task != EHaulerTask::ToSource || XAfter.Along > XBefore + 5.0);
 	TestFalse(TEXT("no longer reported deadlocked"), XAfter.Blocked.StartsWith(TEXT("deadlocked")));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStellarTrafficRestoreCrossing,"Stellar.Traffic.RestoreCrossing",TrafficTestFlags)
+bool FStellarTrafficRestoreCrossing::RunTest(const FString&)
+{
+	FTown T;const auto A=T.Depot(-40,0),B=T.Depot(40,0),C=T.Depot(0,-40),D=T.Depot(0,40);
+	T.Road(-32,0,0,0);T.Road(0,0,32,0);T.Road(0,-32,0,0);T.Road(0,0,0,32);
+	T.Stock(A,EItemType::IronOre,80);T.Stock(C,EItemType::Stone,80);
+	T.Hauler(A,B);T.Hauler(C,D);
+	uint32 Occupant=0;int32 Node=INDEX_NONE;
+	for(int32 I=0;I<1500 && !Occupant;++I)
+	{
+		T.Step();for(const auto& H:T.Haulers.All())
+			if(FVector3d::Dist(H.Position,T.At(0,0))<2.5)
+			{ const auto Nodes=JunctionsUnder(H);if(Nodes.Num()){Occupant=H.Id;Node=Nodes[0];break;} }
+	}
+	if(!TestTrue(TEXT("save taken with a hauler in the crossing"),Occupant!=0))return false;
+	FBufferArchive Bytes;T.Haulers.Serialize(Bytes);FMemoryReader Reader(Bytes);FHaulerSet Restored;Restored.Serialize(Reader);
+	TestFalse(TEXT("mid-junction save loads"),Reader.IsError());T.Haulers=MoveTemp(Restored);
+	T.Step(.05);
+	TestEqual(TEXT("physical crossing occupant claims its zone before approaching traffic"),T.Haulers.HolderOf(LaneZones::Make(LaneZones::Node,Node)),Occupant);
+	T.Road(200,200,220,200);T.Step(.05); // unrelated edit invalidates routes mid-crossing too
+	TestEqual(TEXT("replanning retains physical crossing occupancy"),T.Haulers.HolderOf(LaneZones::Make(LaneZones::Node,Node)),Occupant);
+	int32 Contacts=0;
+	for(int32 I=0;I<3000;++I) { T.Step();Contacts+=Touch(T.Haulers.All()[0],T.Haulers.All()[1])?1:0; }
+	TestEqual(TEXT("restored crossing traffic never overlaps"),Contacts,0);
+	TestEqual(TEXT("ore reaches its target"),T.In(B,EItemType::IronOre),80);
+	TestEqual(TEXT("stone reaches its target"),T.In(D,EItemType::Stone),80);
 	return true;
 }
 

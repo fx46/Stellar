@@ -132,6 +132,7 @@ class STELLAR_API AAstronautPawn : public APawn
 	bool LastSaveLoadSucceeded() const { return Saves->LastSucceeded(); }
 	bool IsSaveLoadPending() const { return Saves->IsPending(); }
 	FVector3d EyePosition() const;
+	void SetCleanCapture(bool bOn) { bCleanCapture=bOn; }
 	FVector3d ViewForward() const;
 
   protected:
@@ -139,6 +140,7 @@ class STELLAR_API AAstronautPawn : public APawn
 	virtual void EndPlay(const EEndPlayReason::Type Reason) override;
 
   private:
+	bool bCleanCapture=false;
 	void PlaceAtSite();
 	/** Key bindings (AstronautInput.cpp). */
 	void HandleInput(const FPlayerKeys &Keys, float Dt);

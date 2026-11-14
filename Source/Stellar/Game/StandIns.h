@@ -39,25 +39,40 @@ class STELLAR_API FKit
 		UStaticMesh *Cylinder = nullptr;
 		UStaticMesh *Cone = nullptr;
 		UStaticMesh *Sphere = nullptr;
+		UStaticMesh *Wheel = nullptr, *Tire = nullptr, *Cutter = nullptr, *Beam = nullptr, *Grating = nullptr, *Tread = nullptr;
 	};
 
 	FKit(AActor *InOwner, USceneComponent *InParent, const FMeshes &InMeshes) : Owner(InOwner), Parent(InParent), Meshes(InMeshes)
 	{
 	}
 
+	~FKit();
+	FKit(const FKit &) = delete;
+	FKit &operator=(const FKit &) = delete;
+
 	void Box(UMaterialInterface *M, const FVector &Centre, const FVector &Size, const FRotator &Rotation = FRotator::ZeroRotator);
 	/** Axis along local Z before Rotation. */
 	void Cyl(UMaterialInterface *M, const FVector &Centre, double Radius, double Length, const FRotator &Rotation = FRotator::ZeroRotator);
 	/** Tip along local +Z before Rotation. */
 	void Cone(UMaterialInterface *M, const FVector &Centre, double Radius, double Length, const FRotator &Rotation = FRotator::ZeroRotator);
+	void Mesh(UStaticMesh *Shape, UMaterialInterface *M, const FVector &Centre, const FVector &Size,
+			  const FRotator &Rotation = FRotator::ZeroRotator);
+	void BeamBetween(UMaterialInterface *M, const FVector &A, const FVector &B, double Width);
+	void PipeBetween(UMaterialInterface *M, const FVector &A, const FVector &B, double Radius);
+	void Rail(UMaterialInterface *M, const FVector &A, const FVector &B);
+	void ServiceDeck(UMaterialInterface *Floor, UMaterialInterface *Frame, const FVector &Centre, double Length, double Width);
 	void Ball(UMaterialInterface *M, const FVector &Centre, double Radius);
 	/** Small boxes scattered over a face (centre, outward normal along an axis, extent across). */
-	void Greeble(UMaterialInterface *M, const FVector &FaceCentre, const FVector &Normal, const FVector &Across1, const FVector &Across2, int32 Count,
-				 double MaxSize, FRandomStream &Rng);
+	void Greeble(UMaterialInterface *M, const FVector &FaceCentre, const FVector &Normal, const FVector &Across1, const FVector &Across2,
+				 int32 Count, double MaxSize, FRandomStream &Rng);
 	/** Marks a smoke or dust emitter; the caller turns them into plumes (AddPlume). */
 	void Plume(const FVector &Local, EPlume Kind, double Scale)
 	{
 		Plumes.Add({Local, Kind, Scale});
+	}
+	const FMeshes &GetMeshes() const
+	{
+		return Meshes;
 	}
 	const TArray<FPlume> &GetPlumes() const
 	{
@@ -72,6 +87,7 @@ class STELLAR_API FKit
 	FMeshes Meshes;
 	TMap<TPair<UStaticMesh *, UMaterialInterface *>, UInstancedStaticMeshComponent *> Batches, DetailBatches;
 	TArray<FPlume> Plumes;
+	TMap<UInstancedStaticMeshComponent *, TArray<FTransform>> Pending;
 };
 
 /** The palette the stand-ins share: worn industrial paint, steel, concrete, lamps. */
@@ -100,9 +116,11 @@ struct FStandInPalette
  */
 namespace StandIns
 {
-	STELLAR_API void Person(FKit &K, const FStandInPalette &P);
-	STELLAR_API void Rover(FKit &K, const FStandInPalette &P);
-	STELLAR_API void DrillCrawler(FKit &K, const FStandInPalette &P);
-	STELLAR_API void WalkingFactory(FKit &K, const FStandInPalette &P);
-	STELLAR_API void Megastructure(FKit &K, const FStandInPalette &P);
+STELLAR_API void Person(FKit &K, const FStandInPalette &P);
+STELLAR_API void Rover(FKit &K, const FStandInPalette &P);
+STELLAR_API void DrillCrawler(FKit &K, const FStandInPalette &P);
+STELLAR_API void DrillChassis(FKit &K, const FStandInPalette &P);
+STELLAR_API void DrillHead(FKit &K, const FStandInPalette &P);
+STELLAR_API void WalkingFactory(FKit &K, const FStandInPalette &P);
+STELLAR_API void Megastructure(FKit &K, const FStandInPalette &P);
 } // namespace StandIns

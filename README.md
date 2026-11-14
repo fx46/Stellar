@@ -1,5 +1,7 @@
 # Stellar (Unreal Engine 5.8)
 
+The current visual/gameplay slice is the **excavation frontier**: a working drill in a supported quarry, ore and spoil loading bins, four haulers across the site, and the existing refinery. New sessions open beside the machine. **K** pauses/resumes the drill; **O** opens planning. See [the implementation, screenshots and validation](Docs/FRONTIER_SLICE.md). Older saves keep their existing layouts; a save without the new frontier section does not create a new factory.
+
 A robotic industrial civilization on a huge, fully deformable planet: hand-built foundations
 first, then interplanetary logistics and a stellar engine around a star or black hole.
 

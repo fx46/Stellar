@@ -1,4 +1,13 @@
-# Backlog: audit against the moodboard (2026-11-11)
+# Backlog: audit against the moodboard
+
+Updated 2026-11-14: [the excavation-frontier slice](FRONTIER_SLICE.md) supersedes the older headline and motion/cavern notes below. There is now an operating quarry drill with real terrain edits, local ore/spoil bins, road deliveries, a service gallery and stairs, detailed instanced machinery, and a lit cavern service bay. The hauler's tyres/hubs rotate; cargo heaps and compact status indicators reflect state. Primitive stand-ins elsewhere remain scale props.
+
+The visual target still needs continued comparison with the references. Preserve one coherent working site as the review subject. Generic rendering checklists and test counts cannot establish visual completion.
+
+Construction/traffic corrections in this slice: occupied-road removal is refused without refund; occupied loading-bay spawns are refused without charging; loaded/replanned crossing occupants reclaim their node before approaching traffic. A replacement depot can reconnect at a drill's missing physical chute.
+
+The historical audit below remains for provenance; its unchecked entries are not an authoritative statement of current implementation.
+
 
 An audit of the moodboard ([MOODBOARD.md](MOODBOARD.md), [game_moodboard.md](game_moodboard.md)), the
 docs, the existing captures, the config and the source on branch `milestone-0`. Nothing was built or

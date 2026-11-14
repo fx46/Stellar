@@ -3,6 +3,7 @@
 #include "Player/PlayerKeys.h"
 #include "Player/SculptBrush.h"
 #include "Game/StellarWorld.h"
+#include "Game/ExcavationFrontier.h"
 #include "Game/Structures.h"
 #include "Game/TestSite.h"
 #include "Terrain/PlanetTerrainActor.h"
@@ -77,8 +78,10 @@ void AAstronautPawn::PlaceAtSite()
 		return;
 	State = FCharacterState();
 	State.Position = Planet->SiteSurface;
+	if(const auto* F=Planet->GetFrontier(); F && F->GetState().bPresent) State.Position=F->At(-14,-17,0);
 	DropToGround();
 	Heading = Planet->SiteForward;
+	if(const auto* F=Planet->GetFrontier(); F && F->GetState().bPresent) Heading=(F->At(5,0,0)-State.Position).GetSafeNormal();
 	CamUp = State.Up = Planet->SiteUp;
 	Pitch = 0;
 	bFlightActive = false;
@@ -105,6 +108,7 @@ void AAstronautPawn::DropToGround()
 		Hit = StructureHit;
 		bHit = true;
 	}
+	if (const auto* F=Planet->GetFrontier(); F && F->Trace(From,-Up,bHit?FVector3d::Dist(From,Hit):20000.,StructureHit)) { Hit=StructureHit;bHit=true; }
 	if (bHit)
 		State.Position = Hit + Up * (CharacterMotion::Radius + 0.02);
 	State.Velocity = FVector3d::ZeroVector;
@@ -293,6 +297,7 @@ void AAstronautPawn::UpdateCamera(double Dt)
 
 void AAstronautPawn::UpdateTools(const FPlayerKeys &Keys, double Dt)
 {
+	if(bCleanCapture) { Cursor->SetVisibility(false);return; }
 	const FPlanetTerrain &T = Terrain->GetTerrain();
 	const FTerrainEdits *Edits = Terrain->GetEdits();
 	const bool bBuilding = Build->bBuildMode;
@@ -473,6 +478,7 @@ FWorldSaveData AAstronautPawn::CaptureSave() const
 	D.Roads = Planet->GetStructures()->GetRoads();
 	D.Haulers = Planet->GetStructures()->GetHaulers();
 	D.bSite = Planet->HasTestSite();
+	if (const auto* F = Planet->GetFrontier()) D.Frontier = F->GetState();
 	return D;
 }
 
@@ -485,6 +491,7 @@ void AAstronautPawn::ApplyLoaded(FWorldSaveData &D)
 			FTestSitePlan::Build(Terrain->GetTerrain(), Planet->SiteSurface, Planet->SiteUp, Planet->SiteForward).Deposits);
 	AStructuresActor *S = Planet->GetStructures();
 	S->Restore(MoveTemp(D.Structures), MoveTemp(D.Factory), MoveTemp(D.Roads), MoveTemp(D.Haulers));
+	if (auto* F = Planet->GetFrontier()) F->Restore(D.Frontier);
 	Sculpt->InvalidateCursor();
 	SetMode(EViewMode::Walk, Cast<APlayerController>(GetController()), false);
 	State = FCharacterState();
@@ -505,7 +512,8 @@ void AAstronautPawn::ApplyLoaded(FWorldSaveData &D)
 
 double AAstronautPawn::WorldDensity(const FVector3d &P) const
 {
-	return Planet->GetStructures()->GetSet().Distance(P, Terrain->Density(P));
+	const double D = Planet->GetStructures()->GetSet().Distance(P, Terrain->Density(P));
+	return Planet->GetFrontier() ? Planet->GetFrontier()->Distance(P, D) : D;
 }
 
 FVector3d AAstronautPawn::WorldNormal(const FVector3d &P) const

@@ -5,6 +5,15 @@ https://app.milanote.com/1Xngqm1geLoo8b?p=xxai85m7tti
 
 # Stellar development plan
 
+## Current implementation and visual priority — 2026-11-14
+
+The Unreal implementation is now ahead of the historical Godot descriptions below. Milestone 1's physical deliveries and milestone 2's initial traffic model exist. The next deliverable from the moodboard review has been implemented as [one working excavation frontier](FRONTIER_SLICE.md): a real terrain cut, geology-derived freight, autonomous ore/spoil hauling, an industrial access kit, and fixed walking/planning comparisons.
+
+This brings a narrow portion of milestone 3 and the representative art kit from milestone 5 forward. Technical tests, the playable delivery gate and visual comparisons remain separate evidence. A passing test count is not an assertion that the entire moodboard has been achieved.
+
+Immediate follow-up should develop this same site and machine vocabulary against the saved references. Validate silhouettes, access, activity and landscape depth together before expanding the catalogue. Preserve the existing planet/terrain/logistics foundation. Full socket assembly, surveyed general-purpose excavation, programmable fleets, mobile factories and space logistics remain later milestones.
+
+
 Date: 2026-10-31, revised 2026-11-01 against the "gam" Milanote moodboard, and on
 2026-11-09 to drop terrain fluids and terrain undo (see "Scope change, 2026-11-09").
 Planning document; no gameplay changes are included.

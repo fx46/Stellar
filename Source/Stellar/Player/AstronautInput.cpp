@@ -6,6 +6,7 @@
 #include "Player/PlayerFrame.h"
 #include "Player/PlayerKeys.h"
 #include "Game/StellarWorld.h"
+#include "Game/ExcavationFrontier.h"
 #include "Terrain/PlanetTerrainActor.h"
 #include "GameFramework/PlayerController.h"
 
@@ -56,6 +57,12 @@ void AAstronautPawn::HandleInput(const FPlayerKeys &Keys, float Dt)
 		if (Mode == EViewMode::FreeCam)
 			Toast(TEXT("Free camera: speed follows altitude, wheel boosts. F drops you to the ground below."));
 	}
+	if (Keys.Pressed(EKeys::K))
+		if (auto* F = Planet->GetFrontier(); F && F->GetState().bPresent)
+		{
+			F->SetEnabled(!F->GetState().bEnabled);
+			Toast(F->Status());
+		}
 	if (Keys.Pressed(EKeys::T))
 		Build->ToggleBuildMode();
 	if (Build->bBuildMode && !bCtrl)
