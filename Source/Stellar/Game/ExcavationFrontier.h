@@ -22,7 +22,10 @@ class STELLAR_API AExcavationFrontier : public AActor
 	GENERATED_BODY()
   public:
 	AExcavationFrontier();
-	void Setup(AStellarWorld *World);
+	/** Bootstraps the demo quarry once; not used to edit a player's plan. */
+	void SetupAuthored(AStellarWorld *World);
+	bool CheckPlan(const FExcavationPlan& Plan, FString& Why) const;
+	bool SetCutPlan(const FExcavationPlan& Plan, FString& Why);
 	const FExcavationState &GetState() const
 	{
 		return State;
@@ -46,6 +49,7 @@ class STELLAR_API AExcavationFrontier : public AActor
 
   private:
 	void AuthorSite();
+	void RestoreAuthoredSurvey();
 	void ChipQuarryFaces();
 	void BuildVisuals();
 	void Simulate(double Dt);

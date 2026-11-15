@@ -259,7 +259,7 @@ void AStellarWorld::EnsureBuilt()
 		if (!FParse::Param(FCommandLine::Get(), TEXT("nofrontier")))
 		{
 			Frontier = GetWorld()->SpawnActor<AExcavationFrontier>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
-			Frontier->Setup(this);
+			Frontier->SetupAuthored(this);
 		}
 	}
 }

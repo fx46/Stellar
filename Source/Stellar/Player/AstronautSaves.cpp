@@ -63,6 +63,7 @@ bool UAstronautSaves::SaveTo(const FString &Path, FString &OutError)
 		return false;
 	}
 	AAstronautPawn *P = Pawn();
+	P->Excavation->Cancel();
 	P->Terrain->FlushEdits();
 	const bool Ok = StellarSave::Write(Path, Context(), P->CaptureSave(), Path == RecoveredSavePath, OutError);
 	if (Ok && Path == RecoveredSavePath)
@@ -77,6 +78,7 @@ bool UAstronautSaves::LoadFrom(const FString &Path, FString &OutError)
 		OutError = TEXT("save/load already in progress");
 		return false;
 	}
+	Pawn()->Excavation->Cancel();
 	FWorldSaveResult Result = StellarSave::Read(Path, Context());
 	OutError = Result.Error;
 	if (!Result.bSuccess)
@@ -93,6 +95,7 @@ bool UAstronautSaves::BeginSaveTo(const FString &Path)
 {
 	if (IsPending())
 		return false;
+	Pawn()->Excavation->Cancel();
 	PendingIOPath = Path;
 	bLastIOSuccess = false;
 	bQueuedSave = true;
@@ -103,6 +106,7 @@ bool UAstronautSaves::BeginLoadFrom(const FString &Path)
 {
 	if (IsPending())
 		return false;
+	Pawn()->Excavation->Cancel();
 	PendingIOPath = Path;
 	bLastIOSuccess = false;
 	LoadJob = Async(EAsyncExecution::ThreadPool, [C = Context(), Path]() { return StellarSave::Read(Path, C); });

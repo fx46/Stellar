@@ -168,6 +168,49 @@ void AStellarHUD::RefreshPlanning(const AAstronautPawn* P, const AStellarWorld* 
 	if (Visible.IsEmpty()) FleetRows.Add({TEXT("No haulers assigned"), Muted});
 }
 
+void AStellarHUD::DrawCutPreview(const AAstronautPawn* P)
+{
+	const auto* Tool = P->GetCutTool();
+	const auto* F = P->GetPlanet()->GetFrontier();
+	const auto* T = P->GetTerrain();
+	if (!Tool->IsEditing() || !F || !T) return;
+	FString Why;
+	const FLinearColor Color = Tool->Check(Why) ? Cool : Warning;
+	const double Start = 24 + F->GetState().Advance, End = 24 + Tool->GetDraft().EndMetres, R = FExcavationState::CutRadius;
+	auto Line = [&](const FVector3d& A, const FVector3d& B, float Width = 1.f)
+	{
+		FVector2D U,V;
+		if (GetOwningPlayerController()->ProjectWorldLocationToScreen(T->PlanetToWorld(A),U) &&
+			GetOwningPlayerController()->ProjectWorldLocationToScreen(T->PlanetToWorld(B),V))
+		{
+			DrawLine(U.X,U.Y,V.X,V.Y,FLinearColor(.005f,.015f,.02f,.8f),Width+2);
+			DrawLine(U.X,U.Y,V.X,V.Y,Color,Width);
+		}
+	};
+	// Swept radius-4 sphere: cylinder plus hemispherical endcaps, matching the terrain cutter.
+	for (int32 I=0; I<24; ++I)
+	{
+		const double A=2*UE_DOUBLE_PI*I/24, B=2*UE_DOUBLE_PI*(I+1)/24;
+		for (double X : {Start,End}) Line(F->At(X,R*FMath::Cos(A),5+R*FMath::Sin(A)),F->At(X,R*FMath::Cos(B),5+R*FMath::Sin(B)));
+		if (I%6==0) Line(F->At(Start,R*FMath::Cos(A),5+R*FMath::Sin(A)),F->At(End,R*FMath::Cos(A),5+R*FMath::Sin(A)),1.5f);
+	}
+	for (int32 Plane=0; Plane<2; ++Plane)
+		for (int32 Side : {-1,1})
+			for (int32 I=0; I<12; ++I)
+			{
+				const double A=-UE_DOUBLE_PI/2+UE_DOUBLE_PI*I/12, B=A+UE_DOUBLE_PI/12;
+				auto Point = [&](double V) { return F->At((Side<0?Start:End)+Side*R*FMath::Cos(V),Plane==0?R*FMath::Sin(V):0,5+(Plane==1?R*FMath::Sin(V):0)); };
+				Line(Point(A),Point(B));
+			}
+	Line(F->At(Start,0,5),F->At(End,0,5),2);
+	// A separate feed dimension stays readable even when a short cut looks almost spherical.
+	Line(F->At(Start,-6,5),F->At(End,-6,5),2);
+	for (double X : {Start,End}) Line(F->At(X,-6,4.4),F->At(X,-6,5.6),2);
+	FVector2D EndScreen;
+	if (GetOwningPlayerController()->ProjectWorldLocationToScreen(T->PlanetToWorld(F->At(End,0,9.8)),EndScreen))
+		Label(FString::Printf(TEXT("END / %.1f m FEED"),Tool->GetDraft().EndMetres),EndScreen.X+8,EndScreen.Y,Color,.9f);
+}
+
 void AStellarHUD::DrawHUD()
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(StellarHudDraw);
@@ -179,6 +222,7 @@ void AStellarHUD::DrawHUD()
 	const auto* T = P->GetTerrain();
 	const auto Mode = P->GetViewMode();
 	const bool Planning = Mode == EViewMode::Planning;
+	const bool Survey = P->GetCutTool()->IsEditing();
 	// Review switches exercise optional overlays in the normal rendered HUD without changing input.
 	static const bool ReviewPerf = FParse::Param(FCommandLine::Get(), TEXT("hudperf"));
 	static const bool ReviewHelp = FParse::Param(FCommandLine::Get(), TEXT("hudhelp"));
@@ -195,6 +239,7 @@ void AStellarHUD::DrawHUD()
 	const bool Activity = P->IsSaveLoadPending() || !P->GetToasts().IsEmpty();
 	const float CentreBottom = FooterY - Gap - (Activity ? 122 * S : 0);
 	float LeftY = Margin, RightY = Margin;
+	if (Survey) DrawCutPreview(P);
 
 	const auto& Motion = P->GetMotionState();
 	const auto& Suit = P->GetSuit();
@@ -214,12 +259,12 @@ void AStellarHUD::DrawHUD()
 		const auto* F = W->GetFrontier();
 		const auto& Cut = F->GetState();
 		TArray<FStellarHudRow> Rows = {{F->Status(), Ink},
-			{FString::Printf(TEXT("Cut  %.1f / %.0f m"), Cut.Advance, Cut.PlanMetres), Warm},
+			{FString::Printf(TEXT("Feed  %.1f / %.1f m"), Cut.Advance, Cut.Plan.EndMetres), Warm},
 			{FString::Printf(TEXT("Buffer  %d / %d"), Cut.Buffer.Total(), Cut.BufferCapacity), Cool}};
-		if (!Compact) Rows.Add({FString::Printf(TEXT("%.0f m3 excavated   [K] run / pause"), Cut.RemovedVolume), Muted});
-		else Rows.Add({TEXT("[K] run / pause"), Muted});
+		if (!Compact) Rows.Add({FString::Printf(TEXT("%.0f m3   [J] survey / [K] run"), Cut.RemovedVolume), Muted});
+		else Rows.Add({TEXT("[J] survey / [K] run / pause"), Muted});
 		LeftY = Card(TEXT("01 / EXCAVATION FRONTIER"), Margin, LeftY, LeftW, Rows, Warm, Compact ? 5 : 6) + Gap;
-		Meter(Margin + 14 * S, LeftY - Gap - 7 * S, LeftW - 28 * S, Cut.Advance / Cut.PlanMetres, Warm);
+		Meter(Margin + 14 * S, LeftY - Gap - 7 * S, LeftW - 28 * S, Cut.Advance / Cut.Plan.EndMetres, Warm);
 	}
 
 	const auto& Inv = P->GetInventory();
@@ -255,9 +300,22 @@ void AStellarHUD::DrawHUD()
 
 	// Inspection has a stable home, rather than following the cursor over stock and status text.
 	float CentreY = Margin;
-	if (!SelectedRows.IsEmpty() && Planning && CachedSelected == P->GetSelected())
+	if (Survey)
+	{
+		FString Why;
+		const bool Valid = P->GetCutTool()->Check(Why);
+		const auto& State = W->GetFrontier()->GetState();
+		const double End = P->GetCutTool()->GetDraft().EndMetres;
+		const TArray<FStellarHudRow> Rows = {
+			{FString::Printf(TEXT("FEED END  %.1f m / 14 m reach"),End),Cool},
+			{FString::Printf(TEXT("%.1f m complete / %.1f m remaining"),State.Advance,FMath::Max(0.,End-State.Advance)),Ink},
+			{TEXT("8 m bore / fixed rig axis"),Muted},
+			{Valid ? TEXT("Ready to commit / drill stays paused") : Why,Valid?Warm:Warning}};
+		CentreY = Card(TEXT("CUT SURVEY / DRAFT"),CentreX,CentreY,CentreW,Rows,Cool,Compact?7:8)+Gap;
+	}
+	if (!Survey && !SelectedRows.IsEmpty() && Planning && CachedSelected == P->GetSelected())
 		CentreY = Card(TEXT("SELECTED STRUCTURE"), CentreX, CentreY, CentreW, SelectedRows, Warm, Compact ? 6 : 8) + Gap;
-	if (!P->GetInspect().IsEmpty() && Mode != EViewMode::FreeCam)
+	if (!Survey && !P->GetInspect().IsEmpty() && Mode != EViewMode::FreeCam)
 	{
 		TArray<FStellarHudRow> Rows;
 		for (const auto& Text : P->GetInspect()) Rows.Add({Text, Ink});
@@ -289,12 +347,12 @@ void AStellarHUD::DrawHUD()
 	}
 	else { Frames.Reset(); FrameAt = 0; NextPerfAt = 0; }
 
-	if (Help)
+	if (Help && !Survey)
 	{
 		const TArray<FStellarHudRow> Rows = {
 			{TEXT("WASD move / Shift sprint / Space jump + jetpack"), Ink},
 			{TEXT("In flight: Space up / Ctrl down / Shift boost"), Muted},
-			{TEXT("[O] planning / [T] construction / [K] drill"), Ink},
+			{TEXT("[O] planning / [T] construction / [J] cut survey / [K] drill"), Ink},
 			{TEXT("[L] lamp / [F] free camera / [Home] start"), Muted},
 			{TEXT("Ctrl+S save / Ctrl+L load / [P] diagnostics"), Ink},
 			{TEXT("[G] suit override / Ctrl+1 wireframe / Ctrl+2 freeze LOD"), Muted},
@@ -325,7 +383,13 @@ void AStellarHUD::DrawHUD()
 	TArray<FStellarHudRow> Commands;
 	FString Tool = TEXT("SURFACE TOOL");
 	FLinearColor ToolColor = Cool;
-	if (P->IsBuildMode() && Mode != EViewMode::FreeCam)
+	if (Survey)
+	{
+		Tool = TEXT("CUT SURVEY / INSTALLED DRILL");
+		Commands.Add({TEXT("Wheel adjust feed end | LMB commit | RMB / Esc cancel"),Ink});
+		Commands.Add({TEXT("WASD pan / Q,E turn | K runs after commit | Cyan envelope shows the swept bore through rock"),Muted});
+	}
+	else if (P->IsBuildMode() && Mode != EViewMode::FreeCam)
 	{
 		Tool = FString::Printf(TEXT("CONSTRUCTION / %s"), P->IsRoadMode() ? TEXT("ROAD") : P->IsHaulerMode() ? TEXT("HAULER") : FStructureSet::NameOf(P->GetBuildType()));
 		ToolColor = Warm;
@@ -336,7 +400,7 @@ void AStellarHUD::DrawHUD()
 	else if (Planning)
 	{
 		Tool = TEXT("PLANNING / NETWORK OPERATIONS");
-		Commands.Add({TEXT("WASD pan | Q/E or middle-drag turn | wheel zoom | LMB select | T construct | O/Esc return"), Ink});
+		Commands.Add({TEXT("WASD pan | Q/E or middle-drag turn | wheel zoom | LMB select | J survey drill | T construct | O/Esc return"), Ink});
 		Commands.Add({TEXT("Inspect vehicles and local buffers to trace the material flow. [H] controls"), Muted});
 	}
 	else if (Mode == EViewMode::Walk)

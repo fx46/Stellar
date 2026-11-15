@@ -57,6 +57,7 @@ AAstronautPawn::AAstronautPawn()
 	Sculpt = CreateDefaultSubobject<UAstronautSculptTool>(TEXT("SculptTool"));
 	Build = CreateDefaultSubobject<UAstronautBuildTool>(TEXT("BuildTool"));
 	Saves = CreateDefaultSubobject<UAstronautSaves>(TEXT("Saves"));
+	Excavation = CreateDefaultSubobject<UAstronautExcavationTool>(TEXT("CutSurvey"));
 }
 
 void AAstronautPawn::BeginPlay()
@@ -192,6 +193,7 @@ void AAstronautPawn::SetMode(EViewMode NewMode, APlayerController *PC, bool bFas
 {
 	if (NewMode == Mode)
 		return;
+	Excavation->Cancel();
 	if (bFastTravel && Mode != EViewMode::Walk && NewMode == EViewMode::Walk && Mode == EViewMode::FreeCam)
 	{
 		// Leaving the free camera is fast travel: the astronaut drops to the ground below it.
@@ -298,6 +300,13 @@ void AAstronautPawn::UpdateCamera(double Dt)
 void AAstronautPawn::UpdateTools(const FPlayerKeys &Keys, double Dt)
 {
 	if(bCleanCapture) { Cursor->SetVisibility(false);return; }
+	if (Excavation->IsEditing() || bToolClickConsumed)
+	{
+		Cursor->SetVisibility(false);
+		Sculpt->Idle();
+		Build->HidePreview();
+		return;
+	}
 	const FPlanetTerrain &T = Terrain->GetTerrain();
 	const FTerrainEdits *Edits = Terrain->GetEdits();
 	const bool bBuilding = Build->bBuildMode;

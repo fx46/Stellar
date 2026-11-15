@@ -1,6 +1,6 @@
 # Stellar (Unreal Engine 5.8)
 
-The current visual/gameplay slice is the **excavation frontier**: a working drill in a supported quarry, ore and spoil loading bins, four haulers across the site, and the existing refinery. New sessions open beside the machine. **K** pauses/resumes the drill; **O** opens planning. See [the implementation, screenshots and validation](Docs/FRONTIER_SLICE.md). Older saves keep their existing layouts; a save without the new frontier section does not create a new factory.
+The current visual/gameplay slice is the **excavation frontier**: a working drill in a supported quarry, ore and spoil loading bins, four haulers across the site, and the existing refinery. New sessions open beside the machine. The drill starts paused. **J** opens its cut survey, the wheel sets feed travel, **LMB** commits, and **K** runs/pauses the chosen cut. **O** opens site planning. See [player cut plans and validation](Docs/PLAYER_CUT_PLANS.md). See [the implementation, screenshots and validation](Docs/FRONTIER_SLICE.md). Older saves keep their existing layouts; a save without the new frontier section does not create a new factory.
 
 A robotic industrial civilization on a huge, fully deformable planet: hand-built foundations
 first, then interplanetary logistics and a stellar engine around a star or black hole.
@@ -83,7 +83,8 @@ The [HUD readability pass](Docs/HUD_READABILITY_PASS.md) records the walking/pla
 | [ / ] (Shift: turn) | Lower / raise the light; with Shift, move it around the horizon |
 | H | Toggle the full field-control guide (starts collapsed; context controls stay in the footer) |
 | PgUp / PgDn | Page pockets and site-stock readouts when they span multiple pages |
-| K | Pause / resume the excavation-frontier drill |
+| J | Survey the installed drill: wheel sets its feed endpoint within 14 m reach; LMB commits; RMB/Esc cancels. The rig axis and 8 m bore stay fixed. A committed plan stays paused until K runs it |
+| K | Pause / resume the excavation-frontier drill on its committed plan |
 | Esc | Release the mouse (click to recapture) |
 
 ## What is ported

@@ -1,6 +1,19 @@
 #include "Game/Excavation.h"
 
-void FExcavationState::Commit(const FEditResult &Result)
+bool FExcavationPlan::IsValid(double Advance) const
+{
+	return FMath::IsFinite(EndMetres) && FMath::IsFinite(Advance) && Advance >= 0 &&
+		EndMetres >= FExcavationState::StepMetres && EndMetres <= ReachMetres && EndMetres >= Advance;
+}
+
+void FExcavationPlan::Serialize(FArchive& Ar)
+{
+	int32 Version = 1;
+	Ar << Version << EndMetres;
+	if (Ar.IsLoading() && (Version != 1 || !IsValid())) Ar.SetError();
+}
+
+void FExcavationState::Commit(const FEditResult &Result, double Step)
 {
 	for (int32 M = 0; M < int32(EGeoMaterial::Count); ++M)
 	{
@@ -11,7 +24,7 @@ void FExcavationState::Commit(const FEditResult &Result)
 		checkf(Added == Count, TEXT("A reserved excavation cut must fit its complete output"));
 		Produced += Added;
 	}
-	Advance = FMath::Min(PlanMetres, Advance + StepMetres);
+	Advance = FMath::Min(Plan.EndMetres, Advance + FMath::Clamp(Step, 0.0, StepMetres));
 }
 
 void FExcavationState::Serialize(FArchive &Ar)

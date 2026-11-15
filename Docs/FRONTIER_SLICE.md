@@ -80,4 +80,4 @@ The scene can also be checked directly with UnrealEditor.exe Stellar.uproject -g
 
 ## Remaining scope
 
-This is one authored cut and an initial industrial art kit. It does not add arbitrary surveyed excavation plans, general socket-built robots, deep programmable dispatch, a mobile factory, a finished underground city or space logistics. The parked giant factory is still a scale prop. The scene establishes a shared place to iterate those systems and their visual language; passing tests does not declare the entire moodboard achieved.
+The installed rig now accepts [player-authored feed endpoints](PLAYER_CUT_PLANS.md), while its position, axis and bore remain authored. This is an initial industrial art kit. It does not add arbitrary rig placement, general socket-built robots, deep programmable dispatch, a mobile factory, a finished underground city or space logistics. The parked giant factory is still a scale prop. The scene establishes a shared place to iterate those systems and their visual language; passing tests does not declare the entire moodboard achieved.

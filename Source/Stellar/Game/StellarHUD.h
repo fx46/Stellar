@@ -35,6 +35,7 @@ private:
 	float Card(const FString& Title, float X, float Y, float Width, const TArray<FStellarHudRow>& Rows,
 		const FLinearColor& Accent, int32 MaxLines = 12);
 	void Meter(float X, float Y, float Width, double Fraction, const FLinearColor& Color);
+	void DrawCutPreview(const AAstronautPawn* P);
 	void RefreshPlanning(const AAstronautPawn* P, const AStellarWorld* W);
 
 	float UiScale = 1.f;

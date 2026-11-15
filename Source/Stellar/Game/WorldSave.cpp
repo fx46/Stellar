@@ -10,7 +10,7 @@
 namespace
 {
 	constexpr uint32 SaveMagic = 0x524C5453;
-	constexpr int32 SaveVersion = 2;
+	constexpr int32 SaveVersion = 3;
 	constexpr uint32 Tag(const char (&S)[5])
 	{
 		return uint32(S[0]) | uint32(S[1]) << 8 | uint32(S[2]) << 16 | uint32(S[3]) << 24;
@@ -52,6 +52,7 @@ bool StellarSave::Write(const FString &Path, const FWorldSaveContext &Context, F
 	Section(Tag("ROAD"), [&Data](FArchive &A) { Data.Roads.Serialize(A); });
 	Section(Tag("HAUL"), [&Data](FArchive &A) { Data.Haulers.Serialize(A); });
 	Section(Tag("FRNT"), [&Data](FArchive &A) { Data.Frontier.Serialize(A); });
+	Section(Tag("XPLN"), [&Data](FArchive &A) { Data.Frontier.Plan.Serialize(A); });
 
 	Section(Tag("SITE"), [&Data](FArchive &A) {
 		bool bSite = Data.bSite;
@@ -129,6 +130,7 @@ static bool ReadOneSave(const FString &Path, const FWorldSaveContext &Context, F
 	FRoadSet NewRoads;
 	FHaulerSet NewHaulers;
 	FExcavationState NewFrontier;
+	FExcavationPlan NewPlan; // v1/v2 without XPLN retain the original full-reach plan
 	bool bSite = false;
 	TSet<uint32> Seen;
 	auto ReadPlayer = [&](FArchive &A) { A << Position << NewHeading << NewPitch << Power << bGod << Pace << Brush; };
@@ -195,6 +197,8 @@ static bool ReadOneSave(const FString &Path, const FWorldSaveContext &Context, F
 				NewHaulers.Serialize(Section); // optional: saves before haulers have none
 			else if (Id == Tag("FRNT"))
 				NewFrontier.Serialize(Section);
+			else if (Id == Tag("XPLN"))
+				NewPlan.Serialize(Section);
 			else if (Id == Tag("SITE"))
 				Section << bSite;
 			else
@@ -217,6 +221,13 @@ static bool ReadOneSave(const FString &Path, const FWorldSaveContext &Context, F
 			return false;
 		}
 	}
+	// Read independently of section order, then validate the endpoint against committed progress.
+	if ((Version >= 3 && Seen.Contains(Tag("FRNT")) && !Seen.Contains(Tag("XPLN"))) || !NewPlan.IsValid(NewFrontier.Advance))
+	{
+		OutError = TEXT("Save has a missing or invalid excavation plan");
+		return false;
+	}
+	NewFrontier.Plan = NewPlan;
 	if (Ar.IsError() || Position.ContainsNaN() || NewHeading.ContainsNaN() || !FMath::IsFinite(Power) || !FMath::IsFinite(NewPitch) ||
 		FMath::Abs(NewPitch) > 1.56 || NewHeading.IsNearlyZero() || Position.Length() < Context.Radius * 0.5 || Position.Length() > 1e12 ||
 		Power < 0 || Power > FSuit::MaxPower || !FMath::IsFinite(Pace) || Pace <= 0 || !FMath::IsFinite(Brush) || Brush <= 0 || Brush > 1000 ||

@@ -28,6 +28,26 @@ void AAstronautPawn::HandleInput(const FPlayerKeys &Keys, float Dt)
 		Pitch = FMath::Clamp(Pitch + FMath::DegreesToRadians(Mouse.Y * 2.5), -1.55, 1.55);
 	}
 
+	if (Excavation->IsEditing())
+	{
+		if (Keys.Pressed(EKeys::Escape) || Keys.Pressed(EKeys::RightMouseButton) || Keys.Pressed(EKeys::J))
+		{
+			Excavation->Cancel();
+			return;
+		}
+		if (Keys.Pressed(EKeys::O) || Keys.Pressed(EKeys::F) || Keys.Pressed(EKeys::T) || Keys.Pressed(EKeys::Home))
+			Excavation->Cancel();
+		else
+		{
+			if (Keys.Wheel()) Excavation->Scroll(Keys.Wheel());
+			if (Keys.Pressed(EKeys::LeftMouseButton)) Excavation->Confirm();
+			if (bCtrl && Keys.Pressed(EKeys::S)) Saves->SaveGame();
+			if (bCtrl && Keys.Pressed(EKeys::L)) Saves->LoadGame();
+			return;
+		}
+	}
+	if (Keys.Pressed(EKeys::J)) { Excavation->Begin(); return; }
+
 	if (Keys.Pressed(EKeys::Escape))
 	{
 		if (Mode == EViewMode::Planning)

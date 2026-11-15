@@ -76,6 +76,81 @@ void AStellarAutomation::BuildFrontierGate()
 				}
 		}
 	};
+	if (Only == TEXT("cutplan"))
+	{
+		P->SetCleanCapture(false);
+		P->GetWorld()->GetFirstPlayerController()->ConsoleCommand(TEXT("showhud 1"));
+		auto* Tool = P->FindComponentByClass<UAstronautExcavationTool>();
+		const auto Before = MakeShared<FExcavationState>();
+		const auto EditsBefore = MakeShared<uint32>(0);
+		const auto StructuresBefore = MakeShared<int32>(0);
+		const FString Save = Folder / TEXT("cutplan_scratch.bin");
+		Steps.Add(WaitIdle(1));
+		Steps.Add(Do([this,P,F,T,St,Tool,Before,EditsBefore,StructuresBefore]()
+		{
+			*Before = F->GetState(); *EditsBefore=T->GetEdits()->GetVersion(); *StructuresBefore=St->GetSet().All().Num();
+			Check(Tool && Tool->Begin(),TEXT("player can open a cut survey on the installed rig"));
+			Tool->Scroll(-24); // 14 -> 2 m; not divisible by the .35 m feed step
+			Check(Tool->GetDraft().EndMetres==2.,TEXT("wheel changes the draft endpoint"));
+			Check(F->GetState().Plan.EndMetres==Before->Plan.EndMetres,TEXT("draft does not change the committed plan"));
+			Check(T->GetEdits()->GetVersion()==*EditsBefore,TEXT("preview makes no terrain edits"));
+			Tool->Cancel();
+			Check(!Tool->IsEditing() && F->GetState().Plan.EndMetres==Before->Plan.EndMetres,TEXT("cancel preserves the committed plan"));
+			Tool->Begin(); Tool->Scroll(-12); // show a longer envelope before exercising the two metre stop
+		}));
+		View(TEXT("cutplan_01_draft"),[P,F,W]()
+		{
+			W->SetSun(36,300);
+			P->DirectPlanning(F->At(25,0,5),85,-42,(F->At(1,.7,0)-F->At(0,0,0)).GetSafeNormal());
+		});
+		Steps.Add(Do([this,F,T,St,Tool,EditsBefore,StructuresBefore]()
+		{
+			Tool->Scroll(-12);
+			Check(Tool->Confirm(),TEXT("player confirms the draft"));
+			Check(F->GetState().Plan.EndMetres==2. && !F->GetState().bEnabled,TEXT("confirmed plan stays paused until explicitly run"));
+			Check(T->GetEdits()->GetVersion()==*EditsBefore && St->GetSet().All().Num()==*StructuresBefore,
+				TEXT("confirm does not reauthor terrain, roads, bins or deposits"));
+			Tool->Begin(); Tool->Scroll(1);
+			const bool Queued = T->RequestEdit(FEditOp::Carve(F->At(-5,0,4),.25),[](const FEditResult&) {});
+			Check(Queued && !Tool->Confirm() && Tool->IsEditing(),TEXT("pending terrain transaction defers confirmation and keeps the draft open"));
+			Tool->Cancel();
+		}));
+		Steps.Add(WaitIdle(1));
+		Steps.Add(Do([F]() { F->SetEnabled(true); }));
+		Steps.Add([this,F](double) { return F->GetState().Advance>=2. || StepTime>45; });
+		Steps.Add(WaitIdle(1));
+		Steps.Add(Do([this,P,F,T,Tool,Save]()
+		{
+			Check(F->GetState().Advance==2. && !F->GetState().CanCut(),TEXT("live drill stops exactly at the chosen two metre endpoint"));
+			Check(F->GetState().Produced>0 && F->GetState().RemovedVolume>0,TEXT("chosen cut produces actual removed-volume freight"));
+			Check(T->Density(F->At(29,0,5))>0,TEXT("chosen cut removes real rock"));
+			Check(Tool->Begin(),TEXT("completed short plan can be extended"));
+			const FExcavationState Completed = F->GetState();
+			Tool->Scroll(2);
+			FString Error;
+			Check(P->SaveTo(Save,Error),TEXT("save during survey succeeds"));
+			Check(!Tool->IsEditing() && F->GetState().Plan.EndMetres==2.,TEXT("save cancels the transient draft and preserves the committed endpoint"));
+			Tool->Begin(); Tool->Scroll(2); Tool->Confirm();
+			Check(F->GetState().Plan.EndMetres==3.,TEXT("extension changes target without resetting progress"));
+			Check(P->LoadFrom(Save,Error),TEXT("short plan save reloads"));
+			Check(F->GetState().Advance==2. && F->GetState().Plan.EndMetres==2.,TEXT("load restores exact progress and short endpoint"));
+			Check(F->GetState().Produced==Completed.Produced && F->GetState().Buffer.Total()==Completed.Buffer.Total() &&
+				F->GetState().RemovedVolume==Completed.RemovedVolume,TEXT("draft, extension and reload preserve excavated volume and stored freight"));
+			Tool->Begin(); Tool->Scroll(2);
+		}));
+		View(TEXT("cutplan_02_extension"),[P,F]()
+		{
+			P->DirectPlanning(F->At(25,0,5),85,-42,(F->At(1,.7,0)-F->At(0,0,0)).GetSafeNormal());
+		});
+		Steps.Add(Do([this,F,Tool]()
+		{
+			Tool->Cancel();
+			FString Why; FExcavationPlan Bad; Bad.EndMetres=1.;
+			Check(!F->SetCutPlan(Bad,Why),TEXT("live actor rejects a plan behind completed work"));
+			Check(F->GetState().Advance==2. && F->GetState().Plan.EndMetres==2.,TEXT("rejected plan preserves committed progress"));
+		}));
+		return;
+	}
 	if (Only == TEXT("layoutcheck"))
 	{
 		Steps.Add(WaitIdle(1));
