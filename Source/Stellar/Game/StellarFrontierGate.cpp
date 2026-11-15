@@ -15,6 +15,7 @@
 void AStellarAutomation::BuildFrontierGate()
 {
 	AStellarWorld *W = Pawn()->GetPlanet();
+	if (W->IsStarterYard()) { BuildStarterGate(); return; }
 	auto *F = W->GetFrontier();
 	auto *St = W->GetStructures();
 	if (!F)

@@ -42,12 +42,7 @@ void AExcavationFrontier::AuthorSite()
 	Terrain->ApplyNow(Ops);
 	if (!FParse::Param(FCommandLine::Get(), TEXT("noquarrydress"))) ChipQuarryFaces();
 	TArray<FDeposit> Deposits = S.Deposits;
-	FDeposit Iron;
-	Iron.Center = At(31, 0, 5);
-	Iron.Radius = 3.2;
-	Iron.Material = EGeoMaterial::IronOre;
-	Iron.Name = TEXT("Frontier surveyed iron seam");
-	Deposits.Add(Iron);
+	Deposits.Add(SurveyedDeposit(S));
 	Terrain->MutableTerrain().Field.SetDeposits(Deposits);
 	auto Depot = [&](const FVector3d &P, const TCHAR *Name)
 	{
@@ -121,12 +116,16 @@ void AExcavationFrontier::RestoreAuthoredSurvey()
 	TArray<FDeposit> Deposits = Planet->GetTestSite().Deposits;
 	if (State.bPresent)
 	{
-		FDeposit D;
-		D.Center = At(31, 0, 5);
-		D.Radius = 3.2;
-		D.Material = EGeoMaterial::IronOre;
-		D.Name = TEXT("Frontier surveyed iron seam");
-		Deposits.Add(D);
+		Deposits.Add(SurveyedDeposit(Planet->GetTestSite()));
 	}
 	Terrain->MutableTerrain().Field.SetDeposits(Deposits);
+}
+
+FDeposit AExcavationFrontier::SurveyedDeposit(const FTestSitePlan& Site)
+{
+	const double Floor=(Site.RampBottom-Site.Centre).Dot(Site.Up);
+	const FVector3d Origin=Site.At(-3,-101,Floor);
+    FDeposit D; D.Center=Origin+Site.Forward*31+Site.Up*5; D.Radius=3.2;
+	D.Material=EGeoMaterial::IronOre; D.Name=TEXT("Frontier surveyed iron seam");
+	return D;
 }

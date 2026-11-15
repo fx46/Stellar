@@ -152,6 +152,7 @@ public:
 	/** Dismantle a hauler: its cargo and half its cost go to Bag, refused if they do not fit (nothing is lost). */
 	bool RemoveHaulerPaid(uint32 Id, FInventory& Bag, bool bFree, FString& OutWhy);
 	/** Give a hauler a new loop (free; it keeps its cargo); false with a reason if the pair is invalid. */
+	bool ProgramHauler(uint32 Id, uint32 Source, uint32 Target, const FCargoProgram& Program, FString& Why);
 	bool ReassignHauler(uint32 Id, uint32 Source, uint32 Target, FString& OutWhy);
 	/**
 	 * Test-only: run the factory and haulers this many times faster than real time (the gate run

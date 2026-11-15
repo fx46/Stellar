@@ -10,7 +10,7 @@
 namespace
 {
 	constexpr uint32 SaveMagic = 0x524C5453;
-	constexpr int32 SaveVersion = 3;
+	constexpr int32 SaveVersion = 4;
 	constexpr uint32 Tag(const char (&S)[5])
 	{
 		return uint32(S[0]) | uint32(S[1]) << 8 | uint32(S[2]) << 16 | uint32(S[3]) << 24;
@@ -54,6 +54,7 @@ bool StellarSave::Write(const FString &Path, const FWorldSaveContext &Context, F
 	Section(Tag("FRNT"), [&Data](FArchive &A) { Data.Frontier.Serialize(A); });
 	Section(Tag("XPLN"), [&Data](FArchive &A) { Data.Frontier.Plan.Serialize(A); });
 
+	Section(Tag("YARD"), [&Data](FArchive& A) { A << Data.bStarterYard; });
 	Section(Tag("SITE"), [&Data](FArchive &A) {
 		bool bSite = Data.bSite;
 		A << bSite;
@@ -131,7 +132,7 @@ static bool ReadOneSave(const FString &Path, const FWorldSaveContext &Context, F
 	FHaulerSet NewHaulers;
 	FExcavationState NewFrontier;
 	FExcavationPlan NewPlan; // v1/v2 without XPLN retain the original full-reach plan
-	bool bSite = false;
+	bool bSite = false, bStarterYard = false;
 	TSet<uint32> Seen;
 	auto ReadPlayer = [&](FArchive &A) { A << Position << NewHeading << NewPitch << Power << bGod << Pace << Brush; };
 	if (Version == 1)
@@ -199,6 +200,8 @@ static bool ReadOneSave(const FString &Path, const FWorldSaveContext &Context, F
 				NewFrontier.Serialize(Section);
 			else if (Id == Tag("XPLN"))
 				NewPlan.Serialize(Section);
+			else if (Id == Tag("YARD"))
+				Section << bStarterYard;
 			else if (Id == Tag("SITE"))
 				Section << bSite;
 			else
@@ -210,7 +213,7 @@ static bool ReadOneSave(const FString &Path, const FWorldSaveContext &Context, F
 			}
 		}
 		if (!Seen.Contains(Tag("PLYR")) || !Seen.Contains(Tag("INVT")) || !Seen.Contains(Tag("EDIT")) || !Seen.Contains(Tag("STRC")) ||
-			!Seen.Contains(Tag("SITE")))
+			!Seen.Contains(Tag("SITE")) || (Version >= 4 && !Seen.Contains(Tag("YARD"))))
 		{
 			OutError = TEXT("Save is missing a required section");
 			return false;
@@ -226,6 +229,10 @@ static bool ReadOneSave(const FString &Path, const FWorldSaveContext &Context, F
 	{
 		OutError = TEXT("Save has a missing or invalid excavation plan");
 		return false;
+	}
+	if (bStarterYard && (bSite || NewFrontier.bPresent))
+	{
+		OutError = TEXT("Save has conflicting starting scenarios"); return false;
 	}
 	NewFrontier.Plan = NewPlan;
 	if (Ar.IsError() || Position.ContainsNaN() || NewHeading.ContainsNaN() || !FMath::IsFinite(Power) || !FMath::IsFinite(NewPitch) ||
@@ -245,6 +252,7 @@ static bool ReadOneSave(const FString &Path, const FWorldSaveContext &Context, F
 	Out.Pace = Pace;
 	Out.Brush = Brush;
 	Out.bSite = bSite;
+	Out.bStarterYard = bStarterYard;
 	Out.Inventory = MoveTemp(NewInventory);
 	Out.Credit = NewCredit;
 	Out.Edits = NewEdits;

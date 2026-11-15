@@ -28,6 +28,23 @@ void AAstronautPawn::HandleInput(const FPlayerKeys &Keys, float Dt)
 		Pitch = FMath::Clamp(Pitch + FMath::DegreesToRadians(Mouse.Y * 2.5), -1.55, 1.55);
 	}
 
+	if (RobotProgram->IsEditing())
+	{
+		if (Keys.Pressed(EKeys::Escape) || Keys.Pressed(EKeys::RightMouseButton)) { RobotProgram->Cancel(); return; }
+		if (Keys.Pressed(EKeys::O) || Keys.Pressed(EKeys::F) || Keys.Pressed(EKeys::T) || Keys.Pressed(EKeys::Home)) RobotProgram->Cancel();
+		else
+		{
+			if (Keys.Pressed(EKeys::Up)) RobotProgram->SelectRow(-1);
+			if (Keys.Pressed(EKeys::Down)) RobotProgram->SelectRow(1);
+			if (Keys.Pressed(EKeys::Left)) RobotProgram->Adjust(-1);
+			if (Keys.Pressed(EKeys::Right)) RobotProgram->Adjust(1);
+			if (Keys.Pressed(EKeys::Enter)) RobotProgram->Apply();
+			if (bCtrl && Keys.Pressed(EKeys::S)) Saves->SaveGame();
+			if (bCtrl && Keys.Pressed(EKeys::L)) Saves->LoadGame();
+			return;
+		}
+	}
+	if (Keys.Pressed(EKeys::R) && !Build->bBuildMode && !Excavation->IsEditing()) { RobotProgram->Begin(); return; }
 	if (Excavation->IsEditing())
 	{
 		if (Keys.Pressed(EKeys::Escape) || Keys.Pressed(EKeys::RightMouseButton) || Keys.Pressed(EKeys::J))

@@ -1,6 +1,6 @@
 # Small autonomous industry — 2026-11-15
 
-The next focus is the early game: small robots that the player programs, on a network built from modular industrial foundations. The large quarry remains a useful art/regression environment; it is not the intended final starting scale. The [development plan](DEVELOPMENT_PLAN.md) now puts an assembly-yard opening, readable robot programs and foundation-network development ahead of free giant-drill placement.
+The default opening is now the [assembly yard with saved cargo programs](STARTER_YARD.md). The focus remains the early game: small robots that the player programs, on a network built from modular industrial foundations. The large quarry remains a useful art/regression environment; it is not the intended final starting scale. The [development plan](DEVELOPMENT_PLAN.md) now puts an assembly-yard opening, readable robot programs and foundation-network development ahead of free giant-drill placement.
 
 ## First implemented art increment
 
@@ -19,7 +19,7 @@ The robot inspection is staged stationary on an existing deck for visual review.
 
 ## What remains
 
-The bot still executes the existing **load source → travel → unload target → return** loop. It can be reassigned through construction mode; a general programmable instruction editor, batteries as resources, interchangeable gameplay modules and flying drones are not implemented in this art increment. Visible modules establish the design vocabulary.
+The [starter-yard follow-up](STARTER_YARD.md) adds an editable, saved cargo program over **load source → travel → unload target → return**: item, batch/wait conditions, repeat and run/pause. General branching/control-flow graphs, batteries as resources, interchangeable gameplay modules and flying drones remain future work. Visible modules establish the design vocabulary.
 
 The network already replans after link edits and reserves junctions. Internally it still uses the tested straight-segment/lane graph with conservative 6 m legacy traffic envelopes. The smaller model does not yet increase simulated fleet density. Individual grid-cell placement, a small-robot traffic profile and route/reservation overlays need their own implementation and safety tests. Grounded wheeled bots are the first form; flying/legged variants can follow.
 

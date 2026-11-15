@@ -74,6 +74,18 @@ bool FHaulerSet::Remove(uint32 Id)
 	return Items.RemoveAll([Id](const FHauler& H) { return H.Id == Id; }) > 0;
 }
 
+bool FCargoProgram::IsValid() const
+{
+	const bool Known = Item == AnyItem || Item <= 8 || (Item >= 10 && Item <= 16) || Item == 30 || Item == 31 || (Item >= 40 && Item <= 42);
+	return Known && Batch >= 1 && Batch <= FHaulerSet::Capacity;
+}
+
+void FCargoProgram::Serialize(FArchive& Ar)
+{
+	Ar << Item << Batch << bWaitForBatch << bRepeat << bRunning;
+	if (Ar.IsLoading() && !IsValid()) Ar.SetError();
+}
+
 bool FHaulerSet::Reassign(uint32 Id, uint32 Source, uint32 Target)
 {
 	FHauler* H = Find(Id);
@@ -563,6 +575,15 @@ void FHaulerSet::Tick(double Dt, FFactory& Factory, const FStructureSet& Structu
 		}
 		case EHaulerTask::Loading:
 		{
+			if (!H.Program.bRunning)
+			{
+				// Pause at the source bay, never inside a junction. Finish any carried delivery first.
+				if (H.Cargo.Total() > 0) H.Task = EHaulerTask::ToTarget;
+				else H.Blocked = TEXT("waiting: program paused at source / R edit");
+				H.Transfer = 0;
+				break;
+			}
+			if (H.Cargo.Total() >= H.Program.Batch) { H.Task = EHaulerTask::ToTarget; H.Blocked.Reset(); break; }
 			H.Transfer += Dt * TransferRate;
 			const int32 Want = FMath::FloorToInt32(H.Transfer);
 			if (Want <= 0)
@@ -574,11 +595,11 @@ void FHaulerSet::Tick(double Dt, FFactory& Factory, const FStructureSet& Structu
 				(FFactory::IsMachine(N->Type) ? N->Output : N->Input).Contents().GetKeys(Kinds);
 				Kinds.Sort();
 				for (EItemType Item : Kinds)
-					if (Moved < Want && Accepts(*Tgt, Item))
-						Moved += Factory.Collect(H.Source, H.Cargo, Item, Want - Moved);
+					if (Moved < Want && H.Program.Matches(Item) && Accepts(*Tgt, Item))
+						Moved += Factory.Collect(H.Source, H.Cargo, Item, FMath::Min(Want - Moved, H.Program.Batch - H.Cargo.Total()));
 			}
 			H.Transfer = Moved == Want ? H.Transfer - Want : 0;
-			if (H.Cargo.IsFull() || (Moved == 0 && H.Cargo.Total() > 0))
+			if (H.Cargo.Total() >= H.Program.Batch || (!H.Program.bWaitForBatch && Moved == 0 && H.Cargo.Total() > 0))
 			{
 				H.Task = EHaulerTask::ToTarget;
 				H.Blocked.Reset();
@@ -610,6 +631,7 @@ void FHaulerSet::Tick(double Dt, FFactory& Factory, const FStructureSet& Structu
 				H.Task = EHaulerTask::ToSource;
 				H.Blocked.Reset();
 				H.Trips++;
+				if (!H.Program.bRepeat) H.Program.bRunning = false;
 			}
 			else if (Moved == 0)
 				H.Blocked = FString::Printf(TEXT("waiting: %s #%u takes no more"), FStructureSet::NameOf(Tgt->Type), Tgt->Id);
@@ -720,11 +742,14 @@ TArray<FString> FHaulerSet::Describe(uint32 Id, const FStructureSet& Structures)
 		const FStructure* St = Structures.Find(S);
 		return St != nullptr ? FString::Printf(TEXT("%s #%u"), FStructureSet::NameOf(St->Type), S) : FString::Printf(TEXT("#%u (gone)"), S);
 	};
-	Lines.Add(FString::Printf(TEXT("Hauler #%u: %s -> %s, %s"), H->Id, *Name(H->Source), *Name(H->Target), TaskName(H->Task)));
+	Lines.Add(FString::Printf(TEXT("Cargo bot #%u: %s -> %s, %s"), H->Id, *Name(H->Source), *Name(H->Target), TaskName(H->Task)));
 	FString Cargo;
 	for (const TPair<EItemType, int32>& P : H->Cargo.Contents())
 		Cargo += FString::Printf(TEXT("%s%d %s"), Cargo.IsEmpty() ? TEXT("") : TEXT(", "), P.Value, Items::NameOf(P.Key));
 	Lines.Add(FString::Printf(TEXT("  cargo %d / %d%s%s, %d trips"), H->Cargo.Total(), Capacity, Cargo.IsEmpty() ? TEXT("") : TEXT(": "), *Cargo, H->Trips));
+	Lines.Add(FString::Printf(TEXT("Program: %s / batch %d / %s / %s"),H->Program.Item==FCargoProgram::AnyItem?TEXT("any accepted item"):Items::NameOf(EItemType(H->Program.Item)),H->Program.Batch,
+		H->Program.bWaitForBatch?TEXT("wait for batch"):TEXT("available load"),H->Program.bRepeat?TEXT("repeat"):TEXT("one delivery")));
+	Lines.Add(TEXT("[R] edit robot program"));
 	if (!H->Blocked.IsEmpty())
 		Lines.Add(TEXT("  ") + H->Blocked);
 	return Lines;
@@ -732,13 +757,13 @@ TArray<FString> FHaulerSet::Describe(uint32 Id, const FStructureSet& Structures)
 
 void FHaulerSet::Serialize(FArchive& Ar)
 {
-	int32 Version = 1;
+	int32 Version = 2;
 	Ar << Version << NextId;
 	int32 Num = Items.Num();
 	Ar << Num;
 	if (Ar.IsLoading())
 	{
-		if (Ar.IsError() || Version != 1 || NextId == 0 || Num < 0 || Num > 10000 || int64(Num) * 70 > Ar.TotalSize() - Ar.Tell())
+		if (Ar.IsError() || (Version < 1 || Version > 2) || NextId == 0 || Num < 0 || Num > 10000 || int64(Num) * 70 > Ar.TotalSize() - Ar.Tell())
 		{
 			Ar.SetError();
 			return;
@@ -752,6 +777,8 @@ void FHaulerSet::Serialize(FArchive& Ar)
 		uint8 Task = uint8(H.Task);
 		Ar << H.Id << H.BodyId << H.Source << H.Target << Task << H.Position << H.Heading << H.Transfer;
 		H.Cargo.Serialize(Ar);
+		if (Version >= 2) H.Program.Serialize(Ar);
+		else if (Ar.IsLoading()) H.Program = FCargoProgram();
 		if (Ar.IsLoading())
 		{
 			H.Task = EHaulerTask(Task);

@@ -8,6 +8,7 @@
 #include "Player/BuildTool.h"
 #include "Player/AstronautSaves.h"
 #include "Player/ExcavationTool.h"
+#include "Player/RobotProgramTool.h"
 #include "Game/Items.h"
 #include "Game/WorldSave.h"
 #include "Game/Structures.h"
@@ -65,6 +66,7 @@ class STELLAR_API AAstronautPawn : public APawn
 	friend class UAstronautBuildTool;
 	friend class UAstronautSaves;
 	friend class UAstronautExcavationTool;
+	friend class URobotProgramTool;
 
   public:
 	AAstronautPawn();
@@ -95,6 +97,8 @@ class STELLAR_API AAstronautPawn : public APawn
 	bool IsBrushInReach() const { return Sculpt->IsInReach(); }
 	const FGeoSample &AimedRock() const { return Sculpt->AimedRock(); }
 	const FString &ToolStatus() const { return Sculpt->GetStatus(); }
+	const URobotProgramTool* GetRobotProgram() const { return RobotProgram; }
+	uint32 GetSelectedBot() const { return Build->SelectedBot; }
 	const UAstronautExcavationTool* GetCutTool() const { return Excavation; }
 	bool IsBuildMode() const { return Build->bBuildMode; }
 	bool IsSnapping() const { return Build->bSnap; }
@@ -187,6 +191,8 @@ class STELLAR_API AAstronautPawn : public APawn
 	TObjectPtr<UAstronautSaves> Saves;
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UAstronautExcavationTool> Excavation;
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<URobotProgramTool> RobotProgram;
 
 	UPROPERTY(Transient)
 	TObjectPtr<APlanetTerrainActor> Terrain;

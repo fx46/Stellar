@@ -38,7 +38,10 @@ FVector3d AExcavationFrontier::At(double X, double Y, double Z) const
 	return Origin + Forward * X + Right * Y + Up * Z;
 }
 
-void AExcavationFrontier::SetupAuthored(AStellarWorld *World)
+void AExcavationFrontier::SetupAuthored(AStellarWorld* World) { SetupFromSite(World,true); }
+void AExcavationFrontier::SetupRestored(AStellarWorld* World) { SetupFromSite(World,false); }
+
+void AExcavationFrontier::SetupFromSite(AStellarWorld *World, bool Bootstrap)
 {
 	Planet = World;
 	Terrain = World->GetTerrain();
@@ -53,7 +56,7 @@ void AExcavationFrontier::SetupAuthored(AStellarWorld *World)
 	State.bPresent = true;
 	// The player commits a plan and explicitly starts it with K.
 	State.bEnabled = false;
-	AuthorSite();
+	if (Bootstrap) AuthorSite();
 	BuildVisuals();
 	if (!FParse::Param(FCommandLine::Get(), TEXT("noquarrydress")))
 	{

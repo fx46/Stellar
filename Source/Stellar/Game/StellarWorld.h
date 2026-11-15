@@ -66,8 +66,17 @@ class STELLAR_API AStellarWorld : public AActor
 	}
 	/** Lay the test site out on the current terrain (edits, deposits, structures). */
 	void BuildTestSite();
+	bool IsStarterYard() const { return bStarterYard; }
+	FVector3d YardAt(double X,double Y,double Z=0) const { return SiteSurface+SiteForward*(20+X)+SiteUp.Cross(SiteForward)*Y+SiteUp*Z; }
+	void BuildStarterYard(bool Bootstrap = true);
+	void PrepareSavedScenario(bool Starter, bool Site, bool HasFrontier, bool Bootstrap = false);
+	void PrepareSavedFrontier(bool Present, bool Starter);
+	void FinishSavedScenario(bool Starter);
+	void RefreshStarterPresentation();
+	AActor* GetStarterProps() const { return StarterProps; }
+	uint32 StarterSource = 0, StarterTarget = 0, StarterRobot = 0;
 
-	AExcavationFrontier* GetFrontier() const { return Frontier; }
+	AExcavationFrontier* GetFrontier() const;
 
 	/** A landmark (mesa or spire field) visible from the site, for views: its ground point and
 	 * kind; false if none is within 40 km. */
@@ -205,6 +214,11 @@ class STELLAR_API AStellarWorld : public AActor
 	double HourAngle = 0;
 	bool bHourAngleValid = false;
 	double LastSkyCapture = 0;
+	UPROPERTY() TObjectPtr<AActor> StarterProps;
+	UPROPERTY() TObjectPtr<USceneComponent> LegacyRoot;
+	TArray<FDeposit> StarterDeposits;
+	uint32 StarterSupportRevision = MAX_uint32;
+	bool bStarterYard = false, bStarterBuilt = false, bLegacySiteBuilt = false, bLegacyPropsBuilt = false;
 	bool bTestSite = false;
 	FTestSitePlan TestSite;
 };

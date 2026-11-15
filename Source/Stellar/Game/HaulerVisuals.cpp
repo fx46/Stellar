@@ -107,6 +107,23 @@ bool AStructuresActor::RemoveHaulerPaid(uint32 Id, FInventory &Bag, bool bFree, 
 	return true;
 }
 
+bool AStructuresActor::ProgramHauler(uint32 Id, uint32 Source, uint32 Target, const FCargoProgram& Program, FString& Why)
+{
+	const FHauler* H = Haulers.Find(Id);
+	if (!H) { Why = TEXT("Robot no longer exists"); return false; }
+	if (!Program.IsValid()) { Why = TEXT("Invalid item or batch size"); return false; }
+	if (!CheckHauler(Source,Target,Why)) return false;
+	const auto* To = Set.Find(Target);
+	for (const auto& Item : H->Cargo.Contents())
+		if (!FHaulerSet::Accepts(*To,Item.Key)) { Why = TEXT("Unload carried cargo before choosing a destination that refuses it"); return false; }
+	if (Program.Item != FCargoProgram::AnyItem && !FHaulerSet::Accepts(*To,EItemType(Program.Item)))
+	{ Why = TEXT("Destination does not accept the selected item"); return false; }
+	if (H->Source != Source || H->Target != Target) Haulers.Reassign(Id,Source,Target);
+	Haulers.Find(Id)->Program = Program;
+	Why.Reset();
+	return true;
+}
+
 bool AStructuresActor::ReassignHauler(uint32 Id, uint32 Source, uint32 Target, FString &OutWhy)
 {
 	if (Haulers.Find(Id) == nullptr)

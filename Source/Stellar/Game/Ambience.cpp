@@ -90,10 +90,10 @@ UAudioComponent *UStellarAmbience::MakeLoop(UObject *Owner, USceneComponent *Par
 
 void UStellarAmbience::Setup(USceneComponent *Walker, USceneComponent *Crawler)
 {
-	if (!CanPlay(GetWorld()) || Wind != nullptr)
+	if (!CanPlay(GetWorld()))
 		return;
 	AppliedVolume = CVarVolume.GetValueOnGameThread();
-	if (USoundBase *W = LoadSound(TEXT("SW_Wind")))
+	if (USoundBase *W = Wind ? nullptr : LoadSound(TEXT("SW_Wind")))
 	{
 		Wind = NewObject<UAudioComponent>(GetOwner());
 		Wind->SetSound(W);

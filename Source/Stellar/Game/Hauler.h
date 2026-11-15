@@ -42,6 +42,18 @@ enum class EHaulerTask : uint8
 	Count
 };
 
+/** A small cargo program. Defaults exactly match the legacy load-available/repeat loop. */
+struct STELLAR_API FCargoProgram
+{
+	static constexpr uint8 AnyItem = 255;
+	uint8 Item = AnyItem;
+	int32 Batch = 40;
+	bool bWaitForBatch = false, bRepeat = true, bRunning = true;
+	bool IsValid() const;
+	bool Matches(EItemType Kind) const { return Item == AnyItem || Item == uint8(Kind); }
+	void Serialize(FArchive& Ar);
+};
+
 struct FHauler
 {
 	uint32 Id = 0;
@@ -50,6 +62,7 @@ struct FHauler
 	uint32 Source = 0;
 	uint32 Target = 0;
 	FInventory Cargo;
+	FCargoProgram Program;
 	EHaulerTask Task = EHaulerTask::ToSource;
 	/** Planet frame, metres: the hauler's centre at road level, and its horizontal heading. */
 	FVector3d Position = FVector3d::ZeroVector;

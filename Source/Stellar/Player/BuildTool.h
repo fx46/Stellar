@@ -29,6 +29,7 @@ public:
 	FPlacementCheck Placement;
 	bool bPlacementTarget = false;
 	uint32 Selected = 0;
+	uint32 SelectedBot = 0, AimedBot = 0;
 	/** What is under the planning cursor (or the crosshair, when inspecting), line by line. */
 	TArray<FString> Inspect;
 	/** Road mode (key 5): click the start, then the end; segments chain on from the last end. */

@@ -14,6 +14,7 @@ class UPointLightComponent;
 class UStaticMesh;
 class AQuarryDressing;
 struct FTestSitePlan;
+struct FDeposit;
 
 /** One working quarry: cut -> local loading bins -> road hauler -> existing refinery. */
 UCLASS()
@@ -24,6 +25,9 @@ class STELLAR_API AExcavationFrontier : public AActor
 	AExcavationFrontier();
 	/** Bootstraps the demo quarry once; not used to edit a player's plan. */
 	void SetupAuthored(AStellarWorld *World);
+	/** Bind saved scene geometry without authoring terrain, deposits, roads, bins or stock. */
+	void SetupRestored(AStellarWorld *World);
+	static FDeposit SurveyedDeposit(const FTestSitePlan& Site);
 	bool CheckPlan(const FExcavationPlan& Plan, FString& Why) const;
 	bool SetCutPlan(const FExcavationPlan& Plan, FString& Why);
 	const FExcavationState &GetState() const
@@ -48,6 +52,7 @@ class STELLAR_API AExcavationFrontier : public AActor
 	virtual void Tick(float DeltaSeconds) override;
 
   private:
+	void SetupFromSite(AStellarWorld* World, bool Bootstrap);
 	void AuthorSite();
 	void RestoreAuthoredSurvey();
 	void ChipQuarryFaces();

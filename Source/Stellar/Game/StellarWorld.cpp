@@ -235,7 +235,15 @@ void AStellarWorld::EnsureBuilt()
 	// Afternoon light, low and to the right of the view.
 	SetSun(32.0, 300.0);
 
-	PlaceStandIns();
+	const TCHAR* Cmd = FCommandLine::Get();
+	const bool Regression = IsRunningCommandlet() || FCString::Strifind(Cmd,TEXT("Automation RunTests")) ||
+		FCString::Strifind(Cmd,TEXT("-frontier=")) || FCString::Strifind(Cmd,TEXT("-gate=")) ||
+		FCString::Strifind(Cmd,TEXT("-trial=")) || FCString::Strifind(Cmd,TEXT("-shots=")) ||
+		FCString::Strifind(Cmd,TEXT("-quickbench=")) || FCString::Strifind(Cmd,TEXT("-visualbench="));
+	bStarterYard = FParse::Param(Cmd,TEXT("starteryard")) || (!Regression && !FParse::Param(Cmd,TEXT("legacyquarry")) && !FParse::Param(Cmd,TEXT("notestsite")));
+	LegacyRoot = NewObject<USceneComponent>(this);
+	LegacyRoot->SetupAttachment(Root); LegacyRoot->RegisterComponent();
+	if (!bStarterYard) { PlaceStandIns(); bLegacyPropsBuilt = true; }
 
 	Structures = GetWorld()->SpawnActor<AStructuresActor>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
 	Structures->Setup(this, Terrain);
@@ -253,7 +261,8 @@ void AStellarWorld::EnsureBuilt()
 		Rocks->AddClearing(MegastructureBase, 900);
 	}
 
-	if (!FParse::Param(FCommandLine::Get(), TEXT("notestsite")))
+	if (bStarterYard) BuildStarterYard();
+	else if (!FParse::Param(FCommandLine::Get(), TEXT("notestsite")))
 	{
 		BuildTestSite();
 		if (!FParse::Param(FCommandLine::Get(), TEXT("nofrontier")))
@@ -278,6 +287,7 @@ void AStellarWorld::BuildTestSite()
 	}
 	Structures->PlaceSiteLogistics(TestSite); // milestone 1 item 10: the yard road and its hauler
 	bTestSite = true;
+	bLegacySiteBuilt = true;
 	UE_LOG(LogStellar, Log, TEXT("Test site built in %.0f ms: %d edits, %d bricks (%.1f MB)"),
 		   (FPlatformTime::Seconds() - T0) * 1000.0, TestSite.Ops.Num(), Terrain->GetEdits()->NumBricks(),
 		   Terrain->GetEdits()->BrickBytes() / (1024.0 * 1024.0));
@@ -363,7 +373,7 @@ USceneComponent *AStellarWorld::Group(double Forward, double Side, float YawDeg,
 
 	USceneComponent *Node = NewObject<USceneComponent>(this);
 	Node->SetMobility(EComponentMobility::Movable);
-	Node->SetupAttachment(Root);
+	Node->SetupAttachment(LegacyRoot);
 	Node->RegisterComponent();
 	const FQuat Frame = FRotationMatrix::MakeFromXZ(Terrain->PlanetDirToWorld(Fwd), Terrain->PlanetDirToWorld(Up)).ToQuat();
 	Node->SetWorldLocationAndRotation(Terrain->PlanetToWorld(Point), Frame * FQuat(FRotator(0, -YawDeg, 0)));
@@ -467,6 +477,8 @@ void AStellarWorld::Tick(float DeltaSeconds)
 		LastSkyCapture = Now;
 	}
 	UpdateHaze();
+	if (bStarterYard && StarterProps && Structures && StarterSupportRevision != Structures->GetSet().GetGeometryRevision())
+		RefreshStarterPresentation();
 }
 
 bool AStellarWorld::AdvanceDay(double DeltaSeconds)

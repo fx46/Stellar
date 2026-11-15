@@ -113,12 +113,13 @@ void UAstronautBuildTool::HidePreview()
 void UAstronautBuildTool::SelectHovered()
 {
 	Selected = Hovered;
+	SelectedBot = AimedBot;
 	Pawn()->Planet->GetStructures()->Highlight(Selected);
 }
 
 void UAstronautBuildTool::ClearSelection()
 {
-	Selected = 0;
+	Selected = SelectedBot = AimedBot = 0;
 	AAstronautPawn *P = Pawn();
 	if (P->Planet != nullptr && P->Planet->GetStructures() != nullptr)
 		P->Planet->GetStructures()->Highlight(0);
@@ -398,7 +399,7 @@ void UAstronautBuildTool::UpdateInspect(const FVector3d &Hit, bool bHit)
 {
 	AAstronautPawn *P = Pawn();
 	Inspect.Reset();
-	Hovered = 0;
+	Hovered = AimedBot = 0;
 	if (!bHit || (P->Mode != EViewMode::Planning && !bBuildMode))
 		return;
 	const FPlanetTerrain &T = P->Terrain->GetTerrain();
@@ -413,7 +414,10 @@ void UAstronautBuildTool::UpdateInspect(const FVector3d &Hit, bool bHit)
 
 	AStructuresActor *Structures = P->Planet->GetStructures();
 	if (const uint32 Hauler = Structures->HaulerAt(Hit))
+	{
+		AimedBot = Hauler;
 		Inspect.Append(Structures->GetHaulers().Describe(Hauler, Structures->GetSet()));
+	}
 	if (const FStructure *S = Structures->GetSet().At(Hit))
 	{
 		Hovered = S->Id;

@@ -222,6 +222,7 @@ void AStellarHUD::DrawHUD()
 	const auto* T = P->GetTerrain();
 	const auto Mode = P->GetViewMode();
 	const bool Planning = Mode == EViewMode::Planning;
+	const bool Programming = P->GetRobotProgram()->IsEditing();
 	const bool Survey = P->GetCutTool()->IsEditing();
 	// Review switches exercise optional overlays in the normal rendered HUD without changing input.
 	static const bool ReviewPerf = FParse::Param(FCommandLine::Get(), TEXT("hudperf"));
@@ -267,6 +268,13 @@ void AStellarHUD::DrawHUD()
 		Meter(Margin + 14 * S, LeftY - Gap - 7 * S, LeftW - 28 * S, Cut.Advance / Cut.Plan.EndMetres, Warm);
 	}
 
+	if (W && W->IsStarterYard())
+	{
+		const TArray<FStellarHudRow> Rows = {{TEXT("One cargo robot / finite starter stock"),Ink},
+			{TEXT("[R] robot program / [O] plan / [T] build"),Cool},
+			{TEXT("Stone and iron ore at the west depot. Shift+E collects stock at a depot."),Muted}};
+		LeftY=Card(TEXT("ASSEMBLY YARD / FIRST SHIFT"),Margin,LeftY,LeftW,Rows,Warm,Compact?5:7)+Gap;
+	}
 	const auto& Inv = P->GetInventory();
 	if (Planning && W) RefreshPlanning(P, W);
 	const auto BagRows = InventoryRows(Inv);
@@ -300,6 +308,22 @@ void AStellarHUD::DrawHUD()
 
 	// Inspection has a stable home, rather than following the cursor over stock and status text.
 	float CentreY = Margin;
+	if (Programming)
+	{
+		const auto* Editor = P->GetRobotProgram();
+		const auto Text = Editor->Rows();
+		TArray<FStellarHudRow> Rows;
+		for (int32 I=0; I<Text.Num(); ++I) Rows.Add({(I==Editor->GetRow()?TEXT("> "):TEXT("  "))+Text[I],I==Editor->GetRow()?Warm:Ink});
+		if (const auto* Bot = W->GetStructures()->GetHaulers().Find(Editor->GetRobot()))
+			Rows.Add({FString::Printf(TEXT("LIVE / %s / cargo %d"),Bot->Task==EHaulerTask::Loading?TEXT("1 load"):Bot->Task==EHaulerTask::ToTarget?TEXT("2 travel"):Bot->Task==EHaulerTask::Unloading?TEXT("2 unload"):TEXT("3 return"),Bot->Cargo.Total()),Cool});
+		CentreY = Card(FString::Printf(TEXT("ROBOT #%u / PROGRAM DRAFT"),Editor->GetRobot()),CentreX,CentreY,CentreW,Rows,Cool,Compact?10:12)+Gap;
+	}
+	else if (Planning && P->GetSelectedBot())
+	{
+		TArray<FStellarHudRow> Rows;
+		for (const auto& Line : W->GetStructures()->GetHaulers().Describe(P->GetSelectedBot(),W->GetStructures()->GetSet())) Rows.Add({Line,Ink});
+		CentreY = Card(TEXT("SELECTED ROBOT"),CentreX,CentreY,CentreW,Rows,Cool,Compact?7:9)+Gap;
+	}
 	if (Survey)
 	{
 		FString Why;
@@ -313,9 +337,9 @@ void AStellarHUD::DrawHUD()
 			{Valid ? TEXT("Ready to commit / drill stays paused") : Why,Valid?Warm:Warning}};
 		CentreY = Card(TEXT("CUT SURVEY / DRAFT"),CentreX,CentreY,CentreW,Rows,Cool,Compact?7:8)+Gap;
 	}
-	if (!Survey && !SelectedRows.IsEmpty() && Planning && CachedSelected == P->GetSelected())
+	if (!Programming && !Survey && !SelectedRows.IsEmpty() && Planning && CachedSelected == P->GetSelected())
 		CentreY = Card(TEXT("SELECTED STRUCTURE"), CentreX, CentreY, CentreW, SelectedRows, Warm, Compact ? 6 : 8) + Gap;
-	if (!Survey && !P->GetInspect().IsEmpty() && Mode != EViewMode::FreeCam)
+	if (!Programming && !(Planning && P->GetSelectedBot()) && !Survey && !P->GetInspect().IsEmpty() && Mode != EViewMode::FreeCam)
 	{
 		TArray<FStellarHudRow> Rows;
 		for (const auto& Text : P->GetInspect()) Rows.Add({Text, Ink});
@@ -347,7 +371,7 @@ void AStellarHUD::DrawHUD()
 	}
 	else { Frames.Reset(); FrameAt = 0; NextPerfAt = 0; }
 
-	if (Help && !Survey)
+	if (Help && !Survey && !Programming)
 	{
 		const TArray<FStellarHudRow> Rows = {
 			{TEXT("WASD move / Shift sprint / Space jump + jetpack"), Ink},
@@ -383,7 +407,13 @@ void AStellarHUD::DrawHUD()
 	TArray<FStellarHudRow> Commands;
 	FString Tool = TEXT("SURFACE TOOL");
 	FLinearColor ToolColor = Cool;
-	if (Survey)
+	if (Programming)
+	{
+		Tool = TEXT("ROBOT PROGRAM / DRAFT");
+		Commands.Add({TEXT("Up/Down select instruction | Left/Right change | Enter apply | Esc cancel"),Ink});
+		Commands.Add({TEXT("Edits preserve cargo. Pause finishes the delivery and returns to the source bay."),Muted});
+	}
+	else if (Survey)
 	{
 		Tool = TEXT("CUT SURVEY / INSTALLED DRILL");
 		Commands.Add({TEXT("Wheel adjust feed end | LMB commit | RMB / Esc cancel"),Ink});
@@ -400,7 +430,7 @@ void AStellarHUD::DrawHUD()
 	else if (Planning)
 	{
 		Tool = TEXT("PLANNING / NETWORK OPERATIONS");
-		Commands.Add({TEXT("WASD pan | Q/E or middle-drag turn | wheel zoom | LMB select | J survey drill | T construct | O/Esc return"), Ink});
+		Commands.Add({TEXT("WASD pan | Q/E or middle-drag turn | wheel zoom | LMB select | R robot program | T construct | O/Esc return"), Ink});
 		Commands.Add({TEXT("Inspect vehicles and local buffers to trace the material flow. [H] controls"), Muted});
 	}
 	else if (Mode == EViewMode::Walk)

@@ -11,7 +11,7 @@ struct FWorldSaveData
 {
 	FVector3d Position = FVector3d::ZeroVector, Heading = FVector3d::ZeroVector;
 	double Pitch = 0, Power = 100, Pace = 1, Brush = 2.5;
-	bool bGod = false, bSite = false;
+	bool bGod = false, bSite = false, bStarterYard = false;
 	FInventory Inventory;
 	FMiningCredit Credit;
 	TSharedPtr<const FTerrainEdits> Edits;

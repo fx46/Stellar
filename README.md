@@ -1,8 +1,8 @@
 # Stellar (Unreal Engine 5.8)
 
-Current direction: **small programmable cargo robots on modular navigation foundations**, with moodboard-led visuals and measured fleet performance. [The first art pass and revised priorities](Docs/SMALL_ROBOT_DIRECTION.md) replace truck-like haulers and highway markings; the quarry remains the current test scene.
+Current direction: **small programmable cargo robots on modular navigation foundations**, with moodboard-led visuals and measured fleet performance. [The first art pass and revised priorities](Docs/SMALL_ROBOT_DIRECTION.md) replace truck-like haulers and highway markings; the quarry remains a regression scene.
 
-The current visual/gameplay slice is the **excavation frontier**: a working drill in a supported quarry, ore and spoil loading bins, four haulers across the site, and the existing refinery. New sessions open beside the machine. The drill starts paused. **J** opens its cut survey, the wheel sets feed travel, **LMB** commits, and **K** runs/pauses the chosen cut. **O** opens site planning. See [player cut plans and validation](Docs/PLAYER_CUT_PLANS.md). See [the implementation, screenshots and validation](Docs/FRONTIER_SLICE.md). Older saves keep their existing layouts; a save without the new frontier section does not create a new factory.
+New sessions open in a **small assembly yard** with one cargo robot, two physical depots, a short panelled navigation deck, a service bench, finite starter stock and construction materials. **R** opens the robot's cargo program; choose item, source, batch/wait condition, destination, repeat and run state. **O** opens planning; **T** builds. See [the starter-yard implementation and validation](Docs/STARTER_YARD.md). The quarry remains available with `-legacyquarry`; saves restore their own scenario.
 
 A robotic industrial civilization on a huge, fully deformable planet: hand-built foundations
 first, then interplanetary logistics and a stellar engine around a star or black hole.
@@ -86,6 +86,7 @@ The [HUD readability pass](Docs/HUD_READABILITY_PASS.md) records the walking/pla
 | H | Toggle the full field-control guide (starts collapsed; context controls stay in the footer) |
 | PgUp / PgDn | Page pockets and site-stock readouts when they span multiple pages |
 | J | Survey the installed drill: wheel sets its feed endpoint within 14 m reach; LMB commits; RMB/Esc cancels. The rig axis and 8 m bore stay fixed. A committed plan stays paused until K runs it |
+| R (outside build mode) | Robot cargo program: aim/select a bot or stand within 12 m; Up/Down chooses a field, Left/Right changes it, Enter applies, Esc/RMB cancels |
 | K | Pause / resume the excavation-frontier drill on its committed plan |
 | Esc | Release the mouse (click to recapture) |
 

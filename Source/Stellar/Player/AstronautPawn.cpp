@@ -58,6 +58,7 @@ AAstronautPawn::AAstronautPawn()
 	Build = CreateDefaultSubobject<UAstronautBuildTool>(TEXT("BuildTool"));
 	Saves = CreateDefaultSubobject<UAstronautSaves>(TEXT("Saves"));
 	Excavation = CreateDefaultSubobject<UAstronautExcavationTool>(TEXT("CutSurvey"));
+	RobotProgram = CreateDefaultSubobject<URobotProgramTool>(TEXT("RobotProgram"));
 }
 
 void AAstronautPawn::BeginPlay()
@@ -71,6 +72,11 @@ void AAstronautPawn::BeginPlay()
 		PC->bShowMouseCursor = false;
 	}
 	PlaceAtSite();
+	if (Planet && Planet->IsStarterYard())
+	{
+		Inventory.Add(EItemType::Stone,100); Inventory.Add(EItemType::IronIngot,40);
+		Toast(TEXT("Assembly yard / R program robot / O plan / T build"));
+	}
 }
 
 void AAstronautPawn::PlaceAtSite()
@@ -78,10 +84,10 @@ void AAstronautPawn::PlaceAtSite()
 	if (Terrain == nullptr || Planet == nullptr)
 		return;
 	State = FCharacterState();
-	State.Position = Planet->SiteSurface;
+	State.Position = Planet->IsStarterYard() ? Planet->YardAt(-18,-9) : Planet->SiteSurface;
 	if(const auto* F=Planet->GetFrontier(); F && F->GetState().bPresent) State.Position=F->At(-14,-17,0);
 	DropToGround();
-	Heading = Planet->SiteForward;
+	Heading = Planet->IsStarterYard() ? (Planet->YardAt(-6,2)-State.Position).GetSafeNormal() : Planet->SiteForward;
 	if(const auto* F=Planet->GetFrontier(); F && F->GetState().bPresent) Heading=(F->At(5,0,0)-State.Position).GetSafeNormal();
 	CamUp = State.Up = Planet->SiteUp;
 	Pitch = 0;
@@ -194,6 +200,7 @@ void AAstronautPawn::SetMode(EViewMode NewMode, APlayerController *PC, bool bFas
 	if (NewMode == Mode)
 		return;
 	Excavation->Cancel();
+	RobotProgram->Cancel();
 	if (bFastTravel && Mode != EViewMode::Walk && NewMode == EViewMode::Walk && Mode == EViewMode::FreeCam)
 	{
 		// Leaving the free camera is fast travel: the astronaut drops to the ground below it.
@@ -300,7 +307,7 @@ void AAstronautPawn::UpdateCamera(double Dt)
 void AAstronautPawn::UpdateTools(const FPlayerKeys &Keys, double Dt)
 {
 	if(bCleanCapture) { Cursor->SetVisibility(false);return; }
-	if (Excavation->IsEditing() || bToolClickConsumed)
+	if (Excavation->IsEditing() || RobotProgram->IsEditing() || bToolClickConsumed)
 	{
 		Cursor->SetVisibility(false);
 		Sculpt->Idle();
@@ -487,6 +494,7 @@ FWorldSaveData AAstronautPawn::CaptureSave() const
 	D.Roads = Planet->GetStructures()->GetRoads();
 	D.Haulers = Planet->GetStructures()->GetHaulers();
 	D.bSite = Planet->HasTestSite();
+	D.bStarterYard = Planet->IsStarterYard();
 	if (const auto* F = Planet->GetFrontier()) D.Frontier = F->GetState();
 	return D;
 }
@@ -494,13 +502,17 @@ FWorldSaveData AAstronautPawn::CaptureSave() const
 void AAstronautPawn::ApplyLoaded(FWorldSaveData &D)
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(StellarLoadCommit);
+	Planet->PrepareSavedScenario(D.bStarterYard,D.bSite,D.Frontier.bPresent);
 	Terrain->SetEdits(D.Edits.ToSharedRef());
 	if (D.bSite && !Planet->HasTestSite())
 		Terrain->MutableTerrain().Field.SetDeposits(
 			FTestSitePlan::Build(Terrain->GetTerrain(), Planet->SiteSurface, Planet->SiteUp, Planet->SiteForward).Deposits);
 	AStructuresActor *S = Planet->GetStructures();
 	S->Restore(MoveTemp(D.Structures), MoveTemp(D.Factory), MoveTemp(D.Roads), MoveTemp(D.Haulers));
+	Planet->PrepareSavedFrontier(D.Frontier.bPresent,D.bStarterYard);
 	if (auto* F = Planet->GetFrontier()) F->Restore(D.Frontier);
+	Planet->FinishSavedScenario(D.bStarterYard);
+	Build->ClearSelection();
 	Sculpt->InvalidateCursor();
 	SetMode(EViewMode::Walk, Cast<APlayerController>(GetController()), false);
 	State = FCharacterState();

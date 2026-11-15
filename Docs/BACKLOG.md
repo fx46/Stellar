@@ -1,6 +1,6 @@
 # Backlog: audit against the moodboard
 
-Priority revised 2026-11-15: small programmable robots, modular navigation foundations, moodboard-led art and measured fleet performance now lead the next work. See [the revised direction and first art pass](SMALL_ROBOT_DIRECTION.md). Free placement of giant rigs is deferred.
+Priority revised 2026-11-15: small programmable robots, modular navigation foundations, moodboard-led art and measured fleet performance now lead the next work. See [the revised direction and first art pass](SMALL_ROBOT_DIRECTION.md). The [starter-yard follow-up](STARTER_YARD.md) now supplies the small opening and saved cargo-program editor. Next: 100/500-unit profiling, validated small-robot traffic envelopes and foundation-route overlays. Free placement of giant rigs is deferred.
 
 Updated 2026-11-14: [the excavation-frontier slice](FRONTIER_SLICE.md) supersedes the older headline and motion/cavern notes below. There is now an operating quarry drill with real terrain edits, local ore/spoil bins, road deliveries, a service gallery and stairs, detailed instanced machinery, and a lit cavern service bay. The hauler's tyres/hubs rotate; cargo heaps and compact status indicators reflect state. Primitive stand-ins elsewhere remain scale props.
 
