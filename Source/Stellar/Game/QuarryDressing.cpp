@@ -153,8 +153,8 @@ void AQuarryDressing::RefreshPresentation()
 	if (!Frontier || !Terrain) return;
 	SetActorHiddenInGame(!Frontier->GetState().bPresent);
 	const auto* St = Planet->GetStructures();
-	const bool LayoutChanged = RoadRevision != St->GetRoads().GetRevision() || StructureCount != St->GetSet().All().Num();
-	RoadRevision = St->GetRoads().GetRevision(); StructureCount = St->GetSet().All().Num();
+	const bool LayoutChanged = RoadRevision != St->GetRoads().GetRevision() || StructureRevision != St->GetSet().GetGeometryRevision();
+	RoadRevision = St->GetRoads().GetRevision(); StructureRevision = St->GetSet().GetGeometryRevision();
 	TSet<UInstancedStaticMeshComponent*> Changed;
 	if (Dirty.IsValid || LayoutChanged)
 	{

@@ -43,6 +43,45 @@ void AStellarAutomation::BuildFrontierGate()
 	};
 	FString Only;
 	FParse::Value(FCommandLine::Get(), TEXT("-frontierview="), Only);
+	auto CheckLayoutChanges = [this,F,St]()
+	{
+		if (auto* D = F->GetDressing())
+		{
+			D->RefreshPresentation();
+			const int32 Visible = D->VisibleFragments(), Count = St->GetSet().All().Num();
+			for (const auto& S : St->GetSet().All())
+				if (S.Type == EStructureType::Beacon)
+				{
+					const FStructure Original = S;
+					const FVector3d Anchor = D->SampleAnchor();
+					const bool Moved = St->GetSet().Relocate(Original.Id,Anchor,Anchor.GetSafeNormal(),Original.Forward);
+					D->RefreshPresentation();
+					Check(Moved && St->GetSet().All().Num()==Count && D->VisibleFragments()<Visible,
+						TEXT("moving a structure over rubble refreshes dressing without changing structure count"));
+					St->GetSet().Relocate(Original.Id,Original.Position,Original.Up,Original.Forward);
+					D->RefreshPresentation();
+					Check(St->GetSet().All().Num()==Count && D->VisibleFragments()==Visible,
+						TEXT("moving the structure away restores the covered dressing"));
+					FStructureSet SavedLayout = St->GetSet();
+					St->GetSet().Remove(Original.Id);
+					St->GetSet().Add(EStructureType::Beacon,Anchor,Anchor.GetSafeNormal(),Original.Forward);
+					D->RefreshPresentation();
+					Check(St->GetSet().All().Num()==Count && D->VisibleFragments()<Visible,
+						TEXT("same-count structure replacement refreshes covered rubble"));
+					St->GetSet() = MoveTemp(SavedLayout);
+					D->RefreshPresentation();
+					Check(St->GetSet().All().Num()==Count && D->VisibleFragments()==Visible,
+						TEXT("restoring the original layout restores dressing after replacement"));
+					break;
+				}
+		}
+	};
+	if (Only == TEXT("layoutcheck"))
+	{
+		Steps.Add(WaitIdle(1));
+		Steps.Add(Do(CheckLayoutChanges));
+		return;
+	}
 	if (Only == TEXT("interface"))
 	{
 		// Normal gameplay overlays, kept separate from the clean art/performance captures.
@@ -268,6 +307,7 @@ void AStellarAutomation::BuildFrontierGate()
 			St->SetSimulationSpeed(1);
 		}
 	}));
+	Steps.Add(Do(CheckLayoutChanges));
 	View(TEXT("02_golden_hour"),
 		 [P, F, W]()
 		 {

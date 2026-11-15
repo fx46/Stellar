@@ -20,6 +20,10 @@
 - [x] restoring terrain restores the derived dressing exactly
 - [x] empty spoil storage has no visible stockpile
 - [x] stockpile presentation follows real bin inventory
+- [x] moving a structure over rubble refreshes dressing without changing structure count
+- [x] moving the structure away restores the covered dressing
+- [x] same-count structure replacement refreshes covered rubble
+- [x] restoring the original layout restores dressing after replacement
 - [x] spoil inspection camera is in open air
 
 ALL PASS

@@ -20,7 +20,7 @@ public:
 	AQuarryDressing();
 	void Setup(AStellarWorld* World, AExcavationFrontier* Frontier);
 	void RefreshPresentation();
-	void InvalidateGround() { StructureCount = -1; RefreshPresentation(); }
+	void InvalidateGround() { RoadRevision = 0; RefreshPresentation(); }
 	int32 NumBatches() const { return Batches.Num(); }
 	int32 NumFragments() const { return Fragments.Num(); }
 	int32 VisibleFragments() const;
@@ -57,5 +57,5 @@ private:
 	FBox3d Dirty = FBox3d(ForceInit);
 	int32 ShownStone = -1;
 	uint32 RoadRevision = 0;
-	int32 StructureCount = -1;
+	uint32 StructureRevision = 0;
 };

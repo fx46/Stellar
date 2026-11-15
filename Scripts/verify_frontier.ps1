@@ -40,6 +40,13 @@ function RunScene([string]$Name, [string]$Flag) {
     $process = Start-Process -FilePath $editor -ArgumentList $quoted -WindowStyle Hidden -PassThru
     $process.WaitForExit()
     if ($process.ExitCode -ne 0) { throw "$Name failed; see $directory\game.log" }
+    $sceneLog = Get-Content -LiteralPath "$directory\game.log" -Raw
+    if ($sceneLog -match 'TRIAL FAIL:' -or $sceneLog -notmatch 'Automation finished \(') {
+        throw "$Name reported a failed or incomplete live run; see $directory\game.log"
+    }
+    if ($Name -eq 'frontier' -and (Get-Content -LiteralPath "$directory\gate_report.md" -Raw) -notmatch 'ALL PASS') {
+        throw 'Frontier gate report did not pass'
+    }
 }
 RunScene 'frontier' '-frontier'
 RunScene 'industrial-gate' '-gate'

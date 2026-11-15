@@ -83,6 +83,8 @@ public:
 	void SetSpatialIndex(bool bOn) { bSpatialIndex = bOn; }
 
 	const TArray<FStructure>& All() const { return Items; }
+	/** Transient invalidation for derived geometry: add/remove/relocate/load, not label changes. */
+	uint32 GetGeometryRevision() const { return GeometryRevision; }
 	void Serialize(FArchive& Ar);
 
 private:
@@ -96,6 +98,7 @@ private:
 
 	TArray<FStructure> Items;
 	uint32 NextId = 1;
+	uint32 GeometryRevision = 1;
 	/** Derived, never saved: structure ID to index in Items, and hash cell to the indices of the
 	 * structures whose origin lies in it. */
 	TMap<uint32, int32> ById;

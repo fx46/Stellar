@@ -90,6 +90,7 @@ uint32 FStructureSet::Add(EStructureType Type, const FVector3d& Position, const 
 	S.Up = Up.GetSafeNormal();
 	S.Forward = (Forward - S.Up * Forward.Dot(S.Up)).GetSafeNormal();
 	IndexAdd(Items.Add(S));
+	++GeometryRevision;
 	return S.Id;
 }
 
@@ -102,6 +103,7 @@ bool FStructureSet::Remove(uint32 Id)
 	// the index is simply rebuilt.
 	Items.RemoveAt(*Index);
 	RebuildIndex();
+	++GeometryRevision;
 	return true;
 }
 
@@ -123,6 +125,7 @@ bool FStructureSet::Relocate(uint32 Id, const FVector3d& Position, const FVector
 	S.Up = Up.GetSafeNormal();
 	S.Forward = (Forward - S.Up * Forward.Dot(S.Up)).GetSafeNormal();
 	Cells.FindOrAdd(CellOf(S.Position)).Add(Index);
+	++GeometryRevision;
 	return true;
 }
 
@@ -381,7 +384,10 @@ void FStructureSet::Serialize(FArchive& Ar)
 	ON_SCOPE_EXIT
 	{
 		if (Ar.IsLoading())
+		{
 			RebuildIndex();
+			++GeometryRevision;
+		}
 	};
 	int32 Version = 2;
 	Ar << Version << NextId;

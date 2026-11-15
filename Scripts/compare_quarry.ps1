@@ -23,6 +23,11 @@ function RunQuarry([string]$Name,[bool]$Legacy,[string]$View) {
     $process.WaitForExit()
     Write-Output "$Name exit=$($process.ExitCode)"
     if($process.ExitCode -ne 0){throw "$Name failed; see $directory\game.log"}
+    $sceneLog=Get-Content -LiteralPath "$directory\game.log" -Raw
+    if($sceneLog -match 'TRIAL FAIL:' -or $sceneLog -notmatch 'Automation finished \('){throw "$Name reported a failed or incomplete live run"}
+    $shots=if($View -eq 'compare'){@('01_daylight.png','08_rock_contact.png')}elseif($View -eq 'overview'){@('00_overview.png')}else{@()}
+    foreach($shot in $shots){if(-not(Test-Path -LiteralPath (Join-Path $directory $shot))){throw "$Name did not capture $shot"}}
+    if(-not $View -and (Get-Content -LiteralPath "$directory\gate_report.md" -Raw) -notmatch 'ALL PASS'){throw "$Name gate report did not pass"}
 }
 RunQuarry 'WarmA' $true 'compare'
 RunQuarry 'WarmB' $false 'compare'
