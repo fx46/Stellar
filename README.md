@@ -1,5 +1,7 @@
 # Stellar (Unreal Engine 5.8)
 
+Current direction: **small programmable cargo robots on modular navigation foundations**, with moodboard-led visuals and measured fleet performance. [The first art pass and revised priorities](Docs/SMALL_ROBOT_DIRECTION.md) replace truck-like haulers and highway markings; the quarry remains the current test scene.
+
 The current visual/gameplay slice is the **excavation frontier**: a working drill in a supported quarry, ore and spoil loading bins, four haulers across the site, and the existing refinery. New sessions open beside the machine. The drill starts paused. **J** opens its cut survey, the wheel sets feed travel, **LMB** commits, and **K** runs/pauses the chosen cut. **O** opens site planning. See [player cut plans and validation](Docs/PLAYER_CUT_PLANS.md). See [the implementation, screenshots and validation](Docs/FRONTIER_SLICE.md). Older saves keep their existing layouts; a save without the new frontier section does not create a new factory.
 
 A robotic industrial civilization on a huge, fully deformable planet: hand-built foundations
@@ -69,7 +71,7 @@ The [HUD readability pass](Docs/HUD_READABILITY_PASS.md) records the walking/pla
 | O | Planning view: WASD pan, Q/E or middle-drag turn, wheel zoom, cursor inspect, LMB select; O/Esc back |
 | B (build mode) | Toggle snapping: foundations 8 m, other structures 1 m, rotation 15 degrees; adjacent foundations share height |
 | N | Rename the selected or hovered survey beacon; Enter saves, Escape cancels |
-| T | Build mode (walking or planning view): 1 pad, 2 depot, 3 beacon, 4 refinery, 5 road; R or wheel rotate; LMB place, RMB/X remove (refused while it holds items). Building is paid from the pockets (Stone from digging, Iron Ingots from the refinery); dismantling refunds half |
+| T | Build mode (walking or planning view): 1 pad, 2 depot, 3 beacon, 4 refinery, 5 navigation foundation; R or wheel rotate; LMB place, RMB/X remove (refused while it holds items). Building is paid from the pockets (Stone from digging, Iron Ingots from the refinery); dismantling refunds half |
 | 5 (build mode) | Road kit: LMB sets the start, LMB the end (the next segment chains on), RMB cancels. 6 m wide, 4-64 m long, ramps up to 12%; grades the terrain into a road bed |
 | 6 (build mode) | Hauler: LMB the depot or machine to load at, then where to unload (11 Iron Ingot + 10 Stone); it drives the roads between them in its own lane, keeping a safe gap to the hauler ahead, waiting its turn at junctions and queueing on the road behind a busy stop. LMB on an existing hauler gives it a new loop (free, keeps its cargo). RMB / X on a hauler dismantles it |
 | E / Shift+E (walking, at a depot or refinery) | Hand delivery: unload pockets into a depot, or ore into a refinery's input / take a depot's stock, or a refinery's output |

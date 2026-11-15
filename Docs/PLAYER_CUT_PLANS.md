@@ -32,6 +32,8 @@ Reproduce:
 
 The script builds both targets, runs the complete test suite, captures both survey resolutions, then runs the established excavation and industrial gates. It checks completion/failure log markers because Unreal can exit zero on incomplete/failed automation.
 
-## Next increment
+## Deferred rig-placement increment
+
+The user's subsequent priority revision puts [small robots, foundation networks and visuals/performance](SMALL_ROBOT_DIRECTION.md) first. The rig-placement scope below remains later work.
 
 This gives the player control of the installed rig's cut; its location, direction, diameter and loading layout remain authored. Next, persist a deployable rig pose and validate its ground support, swept footprint, loading access and construction cost before exposing free placement. General assembly, multiple rigs and generated routing are later work. Terrain strata/LOD transitions and broader material variation also remain visual gaps against the moodboard.

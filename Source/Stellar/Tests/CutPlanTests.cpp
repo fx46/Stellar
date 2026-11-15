@@ -11,11 +11,11 @@
 #if WITH_DEV_AUTOMATION_TESTS
 namespace
 {
-constexpr EAutomationTestFlags Flags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter;
-constexpr uint32 Tag(const char (&S)[5]) { return uint32(S[0]) | uint32(S[1])<<8 | uint32(S[2])<<16 | uint32(S[3])<<24; }
+constexpr EAutomationTestFlags CutPlanFlags = EAutomationTestFlags::EditorContext | EAutomationTestFlags::ClientContext | EAutomationTestFlags::EngineFilter;
+constexpr uint32 CutPlanTag(const char (&S)[5]) { return uint32(S[0]) | uint32(S[1])<<8 | uint32(S[2])<<16 | uint32(S[3])<<24; }
 
 // Mutate the real compressed file format, including older section order / version migration.
-bool RewritePlan(const FString& Source, const FString& Target, int32 FileVersion, bool Remove, double Endpoint, bool PlanFirst=false)
+bool RewriteCutPlan(const FString& Source, const FString& Target, int32 FileVersion, bool Remove, double Endpoint, bool PlanFirst=false)
 {
 	TArray<uint8> File;
 	if (!FFileHelper::LoadFileToArray(File,*Source)) return false;
@@ -30,7 +30,7 @@ bool RewritePlan(const FString& Source, const FString& Target, int32 FileVersion
 	{
 		uint32 Id=0; int64 Size=0; Body << Id << Size;
 		TArray<uint8> Payload; Payload.SetNumUninitialized(int32(Size)); Body.Serialize(Payload.GetData(),Size);
-		if (Id == Tag("XPLN"))
+		if (Id == CutPlanTag("XPLN"))
 		{
 			if (Remove) continue;
 			FBufferArchive NewPlan; int32 V=1; NewPlan << V << Endpoint; Payload=NewPlan; Size=Payload.Num();
@@ -48,7 +48,7 @@ bool RewritePlan(const FString& Source, const FString& Target, int32 FileVersion
 }
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCutPlanBounds,"Stellar.Excavation.PlanBounds",Flags)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCutPlanBounds,"Stellar.Excavation.PlanBounds",CutPlanFlags)
 bool FCutPlanBounds::RunTest(const FString&)
 {
 	FExcavationPlan P;
@@ -66,7 +66,7 @@ bool FCutPlanBounds::RunTest(const FString&)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCutPlanFinalStep,"Stellar.Excavation.PlanFinalStep",Flags)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCutPlanFinalStep,"Stellar.Excavation.PlanFinalStep",CutPlanFlags)
 bool FCutPlanFinalStep::RunTest(const FString&)
 {
 	FExcavationState S; S.bPresent=S.bEnabled=true; S.Plan.EndMetres=2.;
@@ -89,7 +89,7 @@ bool FCutPlanFinalStep::RunTest(const FString&)
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCutPlanSave,"Stellar.Excavation.PlanSaveMigration",Flags)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCutPlanSave,"Stellar.Excavation.PlanSaveMigration",CutPlanFlags)
 bool FCutPlanSave::RunTest(const FString&)
 {
 	const FString Path=FPaths::ProjectSavedDir()/TEXT("Tests/cutplan.sav"), Mutated=Path+TEXT(".mutated");
@@ -102,17 +102,17 @@ bool FCutPlanSave::RunTest(const FString&)
 	auto Loaded=StellarSave::Read(Path,C);
 	TestTrue(TEXT("new plan reads"),Loaded.bSuccess);
 	if (Loaded.bSuccess) TestEqual(TEXT("short endpoint survives save"),Loaded.Data->Frontier.Plan.EndMetres,2.);
-	TestTrue(TEXT("move plan before progress section"),RewritePlan(Path,Mutated,3,false,2.,true));
+	TestTrue(TEXT("move plan before progress section"),RewriteCutPlan(Path,Mutated,3,false,2.,true));
 	TestTrue(TEXT("section order independent"),StellarSave::Read(Mutated,C).bSuccess);
-	TestTrue(TEXT("make legacy v2 file"),RewritePlan(Path,Mutated,2,true,0));
+	TestTrue(TEXT("make legacy v2 file"),RewriteCutPlan(Path,Mutated,2,true,0));
 	Loaded=StellarSave::Read(Mutated,C);
 	TestTrue(TEXT("legacy file reads"),Loaded.bSuccess);
 	if (Loaded.bSuccess) TestEqual(TEXT("legacy target defaults to original 14 m"),Loaded.Data->Frontier.Plan.EndMetres,14.);
-	TestTrue(TEXT("remove required v3 plan"),RewritePlan(Path,Mutated,3,true,0));
+	TestTrue(TEXT("remove required v3 plan"),RewriteCutPlan(Path,Mutated,3,true,0));
 	TestFalse(TEXT("new save cannot silently extend a missing short plan"),StellarSave::Read(Mutated,C).bSuccess);
 	for (double Bad : {1.5,14.1,std::numeric_limits<double>::quiet_NaN()})
 	{
-		TestTrue(TEXT("write invalid plan section"),RewritePlan(Path,Mutated,3,false,Bad));
+		TestTrue(TEXT("write invalid plan section"),RewriteCutPlan(Path,Mutated,3,false,Bad));
 		TestFalse(TEXT("invalid or behind-progress plan rejected"),StellarSave::Read(Mutated,C).bSuccess);
 	}
 	for (const FString& File : {Path,Path+TEXT(".bak"),Mutated,Mutated+TEXT(".bak")}) IFileManager::Get().Delete(*File);

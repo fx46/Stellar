@@ -1,0 +1,32 @@
+# Small autonomous industry — 2026-11-15
+
+The next focus is the early game: small robots that the player programs, on a network built from modular industrial foundations. The large quarry remains a useful art/regression environment; it is not the intended final starting scale. The [development plan](DEVELOPMENT_PLAN.md) now puts an assembly-yard opening, readable robot programs and foundation-network development ahead of free giant-drill placement.
+
+## First implemented art increment
+
+- Cargo vehicles now read as **2.6 m × 1.5 m ground robots**, with a low battery cassette, cargo-module locks, a protective sensor bridge, four treaded wheels, small headlamps and a live task light. Cargo fill still reflects actual inventory.
+- Navigation decks have a crosswise panel grid, structural edge strips, coupling plates and sparse registration tabs. Highway edge paint, dashed centre lines and broad junction stop bars are removed. T/5 places the foundation links; T/6 assigns a cargo bot's existing load/unload loop. Player-facing construction labels use the new vocabulary.
+- Deck contact height remains +5 cm over the graded bed. Roads/HAUL save records, network connectivity, cargo, costs and routing/reservations retain their existing meanings. Existing saves receive the new presentation without data conversion.
+- Four wheels mean eight animated tire/hub instances instead of twelve, a **33% reduction in wheel transform updates per eligible robot**. Wheel animation is limited to 90 m instead of 180 m. Unchanged cargo fill no longer resubmits heap transforms/visibility. Main-body transforms and status materials retain their existing change guards. Materials/meshes remain instanced; the deck art is bounded per segment.
+
+![Robot at walking scale](small_robots/robot.png)
+
+![Panelled navigation foundations](small_robots/foundations.png)
+
+![The current site from planning height](small_robots/planning.png)
+
+The robot inspection is staged stationary on an existing deck for visual review. Functional freight/density/conservation checks run separately on the ordinary site. The saved board PDF was inspected against its workshop, small-bot, floor-panel and logistics references. Its other artists' images are not republished here.
+
+## What remains
+
+The bot still executes the existing **load source → travel → unload target → return** loop. It can be reassigned through construction mode; a general programmable instruction editor, batteries as resources, interchangeable gameplay modules and flying drones are not implemented in this art increment. Visible modules establish the design vocabulary.
+
+The network already replans after link edits and reserves junctions. Internally it still uses the tested straight-segment/lane graph with conservative 6 m legacy traffic envelopes. The smaller model does not yet increase simulated fleet density. Individual grid-cell placement, a small-robot traffic profile and route/reservation overlays need their own implementation and safety tests. Grounded wheeled bots are the first form; flying/legged variants can follow.
+
+Graphics are still an evolving art kit. The robot needs authored wear, socket detailing and stronger small-scale surface materials; terrain strata/LOD transitions remain visible. No claim of finished photorealism or being “super optimized” is made from this four-robot scene. Fleet-scale CPU/GPU measurements at 100/500 units are explicitly next, with matched views and idle-GPU runs before claiming gains.
+
+## Validation and reproduction
+
+Editor and Game Win64 Development builds pass; 49/49 existing automated tests pass. A previously hidden unity-build test-helper name collision was fixed. The dedicated visual tour checks per-robot component and per-segment instance bounds, and captures three forced 1600×900 views. [Recorded live checks](small_robots/checks.md) also cover the ordinary excavation and industrial delivery runs.
+
+Use the existing frontier runner with `-frontierview=bots` for the inspection tour, or `Scripts/verify_frontier.ps1 -SkipBuild` for the established functional suite. Scratch output for this pass is `Saved/SmallBots`. Visual inspection timings taken while tests/builds run are not a clean performance benchmark.

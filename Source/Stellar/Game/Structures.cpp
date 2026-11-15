@@ -482,9 +482,9 @@ void AStructuresActor::Setup(AStellarWorld* InWorld, APlanetTerrainActor* InTerr
 	LampWorking = Planet->SolidMaterial(Lin(90, 255, 120), 0.5f, 0.f, 40.f);
 	LampStarved = Planet->SolidMaterial(Lin(255, 170, 40), 0.5f, 0.f, 40.f);
 	LampDisconnected = Planet->SolidMaterial(Lin(255, 50, 30), 0.5f, 0.f, 40.f);
-	// Roads: dark rolled concrete with pale painted edge lines and a dashed centre line.
-	RoadSurface = Planet->SolidMaterial(Lin(74, 72, 68), 0.93f);
-	RoadMarking = Planet->SolidMaterial(Lin(222, 214, 192), 0.7f);
+	// Navigation foundations: dusty deck panels and small muted registration tabs, without road paint.
+	RoadSurface = Planet->SolidMaterial(Lin(115, 111, 100), 0.86f);
+	RoadMarking = Planet->SolidMaterial(Lin(91, 146, 149), 0.72f);
 }
 
 UStaticMeshComponent* AStructuresActor::Box(USceneComponent* Parent, UMaterialInterface* M, const FVector& Center, const FVector& Size)
@@ -1190,16 +1190,24 @@ void AStructuresActor::DescribeRoad(const FRoad& Road, TArray<FBoxSpec>& Out) co
 {
 	Out.Reset();
 	const double L = Road.Length(), W = Road.Width;
-	// The slab's top 5 cm above the graded bed, so the mesh's interpolation never pokes through.
-	Out.Add({RoadSurface, FVector(0, 0, -0.1), FVector(L, W, 0.3), false});
-	for (const double S : {-1.0, 1.0})
-		Out.Add({RoadMarking, FVector(0, S * (W * 0.5 - 0.3), 0.055), FVector(FMath::Max(0.1, L - 0.4), 0.15, 0.01), false});
-	if (Road.Lanes == 2 && !Road.bOneWay)
+	// Navigation foundation: assembled deck cassettes, service edges and small registration tabs.
+	// Top remains +5 cm, matching vehicle contact and the existing graded support bed.
+	Out.Add({ConcreteDark,FVector(0,0,-.2),FVector(L,W,.22),false});
+	const int32 Panels=FMath::Max(1,FMath::CeilToInt(L/4.));
+	const double Span=L/Panels;
+	for (int32 I=0; I<Panels; ++I)
 	{
-		// A dashed centre line: 2 m dashes every 4 m, centred on the segment.
-		const int32 Dashes = FMath::FloorToInt32(L / 4.0);
-		for (int32 I = 0; I < Dashes; I++)
-			Out.Add({RoadMarking, FVector((I - (Dashes - 1) * 0.5) * 4.0, 0, 0.055), FVector(2.0, 0.12, 0.01), false});
+		const double X=-L*.5+(I+.5)*Span;
+		for (double Side : {-1.,1.})
+            Out.Add({RoadSurface,FVector(X,Side*W*.25,-.02),FVector(Span-.035,W*.5-.14,.14),false});
+		if (I%2==0)
+			Out.Add({RoadMarking,FVector(X,-W*.5+.34,.055),FVector(.16,.12,.01),false});
+	}
+	for (double Side : {-1.,1.})
+	{
+		Out.Add({Steel,FVector(0,Side*(W*.5-.065),-.02),FVector(L,.1,.14),false});
+		for (double X : {-L*.5+.18,L*.5-.18})
+			Out.Add({Steel,FVector(X,Side*(W*.5-.34),.055),FVector(.15,.28,.01),false});
 	}
 }
 
@@ -1260,7 +1268,7 @@ void AStructuresActor::UpdateJunctionVisuals()
 		if (!Node.IsJunction())
 			continue;
 		// A pad filling the corners between the arms (its top just under the road slabs'), and a
-		// stop line across each lane entering it.
+		// small inset registration plate at each entering lane.
 		const FVector3d Up = Node.Position.GetSafeNormal();
 		FVector3d Fwd = FVector3d::ZeroVector;
 		for (const FLane& L : Graph.Lanes())
@@ -1279,7 +1287,7 @@ void AStructuresActor::UpdateJunctionVisuals()
 			{
 				const FVector3d D = L.Dir();
 				const FVector3d LaneUp = (Up - D * Up.Dot(D)).GetSafeNormal();
-				AddInstances(Frame(L.End - D * 0.3, LaneUp, D), {{RoadMarking, FVector(0, 0, 0.055), FVector(0.4, 2.6, 0.01), false}}, JunctionVisuals);
+				AddInstances(Frame(L.End - D * 0.3, LaneUp, D), {{RoadMarking, FVector(0, 0, 0.055), FVector(0.22, .3, 0.01), false}}, JunctionVisuals);
 			}
 	}
 }

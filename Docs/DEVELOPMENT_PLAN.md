@@ -5,13 +5,29 @@ https://app.milanote.com/1Xngqm1geLoo8b?p=xxai85m7tti
 
 # Stellar development plan
 
+## Priority revision — small autonomous industry, 2026-11-15
+
+User direction: prioritize exceptional moodboard-aligned visuals, measured performance, and **small programmable robots/drones** at the start. Players lay modular **navigation foundations**, not highways. Connected foundations provide an automatic, changing transport network, with the planning depth of a rail network and autonomous robots choosing routes through it. Giant machines are a later progression payoff.
+
+The first [small-robot visual increment](SMALL_ROBOT_DIRECTION.md) replaces truck-like cargo visuals with a compact battery/cargo/sensor robot and replaces highway paint with panelled foundation decks. The current authored quarry remains a regression/art scene, not the intended final opening experience.
+
+Next work, in order:
+
+1. Establish a small assembly-yard opening with a starter robot, reachable resources and construction materials. Keep the large quarry available as a separate test scene.
+2. Give each bot a readable saved program: choose item/source/target, load condition, unload condition and repeat. Start with a compact instruction list and live current-step feedback; preserve cargo when reprogramming. The present two-stop load/unload loop is only the execution seed, not a general programming editor.
+3. Develop modular foundation placement: snapped panels/ramps/junctions, automatic connectivity and routes, disconnect/reconnect recovery, queues and through-junction reservations. Keep world surfaces free of highway striping; show routes and reservations as optional planning overlays. Existing lane graph/replanning/reservations are reusable, but panels currently remain straight segments internally.
+4. Apply a performance gate throughout these steps: validate fleets at 100/500 units for simulation/routing CPU time, draw/component counts, memory, route-change spikes and GPU timings in matched compositions. Tune traffic envelopes to actual small-robot profiles, including migration of saved queues and occupied junctions. Current conservative legacy clearances remain until that is tested.
+5. Extend the art kit against the board's assembly workshop/interchange references: visible sockets and replaceable modules, worn paint/metal, grounded contact, cable/service access and restrained light. Judge walking and overhead views separately. Broad terrain strata and LOD/shadow edges remain open visual gaps.
+
+Freely sited giant drills, heavy convoys, mobile factories and space logistics move behind this small-robot loop. Do not equate test counts or a four-robot scene with finished graphics or fleet optimization.
+
 ## Current implementation and visual priority — 2026-11-14
 
 The Unreal implementation is now ahead of the historical Godot descriptions below. Milestone 1's physical deliveries and milestone 2's initial traffic model exist. The next deliverable from the moodboard review has been implemented as [one working excavation frontier](FRONTIER_SLICE.md): a real terrain cut, geology-derived freight, autonomous ore/spoil hauling, an industrial access kit, and fixed walking/planning comparisons.
 
 This brings a narrow portion of milestone 3 and the representative art kit from milestone 5 forward. Technical tests, the playable delivery gate and visual comparisons remain separate evidence. A passing test count is not an assertion that the entire moodboard has been achieved.
 
-The [quarry environment follow-up](QUARRY_ENVIRONMENT_PASS.md) develops this same site with editable benches/chips, ground contact, rock detail and spoil presentation. Continue judging silhouettes, access, activity and landscape depth together against the saved references. The first [player cut-plan increment](PLAYER_CUT_PLANS.md) is implemented (2026-11-15): preview, choose a feed endpoint on the installed rig, commit, run, extend and save/load. Authored terrain/road/bin/deposit setup is separated from live cut execution; committing a plan preserves terrain, freight and progress. The fixed-axis 8 m bore stays within 14 m feed reach. The next increment is general rig siting: persist its pose, validate ground/footprint/loading access and construction costs, and preserve existing deposits and terrain. This first increment does not implement movable or arbitrary rigs. Full socket assembly, deeper programmable fleets, mobile factories and space logistics remain later milestones.
+The [quarry environment follow-up](QUARRY_ENVIRONMENT_PASS.md) develops this same site with editable benches/chips, ground contact, rock detail and spoil presentation. Continue judging silhouettes, access, activity and landscape depth together against the saved references. The first [player cut-plan increment](PLAYER_CUT_PLANS.md) is implemented (2026-11-15): preview, choose a feed endpoint on the installed rig, commit, run, extend and save/load. Authored terrain/road/bin/deposit setup is separated from live cut execution; committing a plan preserves terrain, freight and progress. The fixed-axis 8 m bore stays within 14 m feed reach. The previously proposed next increment, now deferred behind the small-robot priorities above, is general rig siting: persist its pose, validate ground/footprint/loading access and construction costs, and preserve existing deposits and terrain. This first increment does not implement movable or arbitrary rigs. Full socket assembly, deeper programmable fleets, mobile factories and space logistics remain later milestones.
 
 
 Date: 2026-10-31, revised 2026-11-01 against the "gam" Milanote moodboard, and on

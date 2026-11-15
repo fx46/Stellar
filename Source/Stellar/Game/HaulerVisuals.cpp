@@ -191,9 +191,8 @@ void AStructuresActor::AddHaulerVisuals(const FHauler &H)
 {
 	if (Cube == nullptr || HaulerVisuals.Contains(H.Id))
 		return;
-	// A six-wheeled ore hauler, 6 m long (local X forward, Y right, Z up, metres, origin on the
-	// ground): steel chassis, a yellow cab, a steel bed whose heap grows with the cargo, headlights,
-	// and a roof light: green driving or transferring, amber waiting, red with no route.
+	// Starter cargo robot: 2.6 x 1.5 m, low battery chassis, removable hopper and sensor bridge.
+	// Traffic keeps its conservative legacy clearance; no save/cargo/reservation semantics change here.
 	USceneComponent *Node = NewObject<USceneComponent>(this);
 	Node->SetMobility(EComponentMobility::Movable);
 	Node->SetupAttachment(Root);
@@ -205,26 +204,35 @@ void AStructuresActor::AddHaulerVisuals(const FHauler &H)
 	M.Tire = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Visual/Meshes/SM_Frontier_Tire.SM_Frontier_Tire"));
 	M.Wheel = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Visual/Meshes/SM_Frontier_Wheel.SM_Frontier_Wheel"));
 	FKit K(this, Node, M);
-	K.Box(Steel, FVector(-.2, 0, .95), FVector(5.8, 2.15, .35));
-	for (double Y : {-.85, .85})
-		K.Box(Steel, FVector(-.2, Y, .68), FVector(5.7, .18, .36));
-	K.Box(Accent, FVector(2, 0, 1.9), FVector(1.6, 2.05, 1.55));
-	K.Box(ConcreteDark, FVector(2.82, 0, 2.13), FVector(.035, 1.8, .62));
-	K.Box(ConcreteDark, FVector(2, 1.04, 2.13), FVector(1.2, .035, .62));
-	K.Box(ConcreteDark, FVector(2, -1.04, 2.13), FVector(1.2, .035, .62));
-	K.Box(Steel, FVector(-.85, 0, 1.22), FVector(3.8, 2.2, .12));
-	for (double Y : {-1.1, 1.1})
+	K.Box(Steel, FVector(0,0,.39), FVector(2.4,1.12,.22));
+	for (double Y : {-.47,.47})
 	{
-		K.Box(Accent, FVector(-.85, Y, 1.7), FVector(3.8, .08, .9));
-		for (double X : {-2.5, -1.6, -.7, .2, .9})
-			K.Box(Steel, FVector(X, Y * 1.04, 1.7), FVector(.07, .09, .95));
+		K.Box(Steel,FVector(0,Y,.28),FVector(2.5,.13,.18));
+		K.Box(Accent,FVector(-.82,Y,.64),FVector(.55,.13,.32));
 	}
-	K.Box(Steel, FVector(-2.75, 0, 1.7), FVector(.1, 2.2, .9));
-	for (double X : {2., -.7, -2.1})
-		K.PipeBetween(Steel, FVector(X, -1.08, .55), FVector(X, 1.08, .55), .12);
-	for (double Y : {-.8, .8})
-		K.Box(Lamp, FVector(2.82, Y, 1.35), FVector(.04, .28, .12));
-	K.Box(Steel, FVector(1.1, -1.15, 1.15), FVector(.65, .25, .12));
+	// Rear battery cassette: cooling fins, latches and a recessed service connector.
+	K.Box(ConcreteDark,FVector(-.83,0,.61),FVector(.6,.9,.3));
+	for (int32 I=0; I<6; ++I)
+		K.Box(ConcreteDark,FVector(-.85,-.34+I*.136,.775),FVector(.38,.065,.025));
+	K.Box(Accent,FVector(-1.145,0,.63),FVector(.035,.28,.13));
+	// A separate cargo module with four visible corner locks and protective side rails.
+	K.Box(Steel,FVector(.15,0,.57),FVector(1.25,1.02,.15));
+	for (double Y : {-.53,.53})
+	{
+		K.Box(Accent,FVector(.15,Y,.83),FVector(1.3,.075,.42));
+		for (double X : {-.48,.78})
+		{
+			K.Box(ConcreteDark,FVector(X,Y,.8),FVector(.09,.1,.54));
+			K.Box(ConcreteDark,FVector(X,Y,.56),FVector(.16,.16,.08));
+		}
+	}
+	for (double X : {-.5,.8}) K.Box(ConcreteDark,FVector(X,0,.83),FVector(.08,1.04,.42));
+	// Sensor bridge and front bumper: no human cab or windshield at this scale.
+	for (double Y : {-.42,.42}) K.Box(ConcreteDark,FVector(.98,Y,.81),FVector(.1,.1,.75));
+	K.Box(Accent,FVector(.98,0,1.16),FVector(.25,1.02,.14));
+	K.Box(ConcreteDark,FVector(1.115,0,1.16),FVector(.025,.6,.075));
+	K.Box(Steel,FVector(1.23,0,.4),FVector(.14,1.15,.16));
+	for (double Y : {-.42,.42}) K.Box(Lamp,FVector(1.307,Y,.47),FVector(.025,.12,.055));
 	// Wheel positions are immutable; only their local pitch changes, under a shared vehicle root.
 	TArray<UInstancedStaticMeshComponent *> Wheels;
 	for (UStaticMesh *Mesh : {M.Tire, M.Wheel})
@@ -239,19 +247,19 @@ void AStructuresActor::AddHaulerVisuals(const FHauler &H)
 		Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Batch->SetCanEverAffectNavigation(false);
 		Batch->RegisterComponent();
-		for (double X : {2., -.7, -2.1})
+		for (double X : {-.78,.78})
 			for (double Side : {-1., 1.})
-				Batch->AddInstance(FTransform(FQuat::Identity, FVector(X, Side * (Mesh == M.Tire ? 1.08 : 1.18), .55) * UU,
-											  FVector(Mesh == M.Tire ? 1.1 : 1., Mesh == M.Tire ? .35 : .12, Mesh == M.Tire ? 1.1 : 1.)),
+				Batch->AddInstance(FTransform(FQuat::Identity, FVector(X, Side * (Mesh == M.Tire ? .63 : .715), .29) * UU,
+											  FVector(Mesh == M.Tire ? .58 : .52, Mesh == M.Tire ? .22 : .07, Mesh == M.Tire ? .58 : .52)),
 								   false);
 		Wheels.Add(Batch);
 	}
 	HaulerWheelBatches.Add(H.Id, MoveTemp(Wheels));
-	UStaticMeshComponent *Heap = Box(Node, ConcreteDark, FVector(-0.85, 0, 1.4), FVector(3.5, 2.2, 0.01));
+	UStaticMeshComponent *Heap = Box(Node, ConcreteDark, FVector(.15, 0, .68), FVector(1.16, .92, 0.01));
 	if (auto *OreMesh = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Visual/Meshes/SM_Rock_3.SM_Rock_3")))
 		Heap->SetStaticMesh(OreMesh);
 	Heap->SetVisibility(false);
-	UStaticMeshComponent *Light = Box(Node, LampWorking, FVector(2.15, 0, 2.85), FVector(0.2, 0.18, 0.12));
+	UStaticMeshComponent *Light = Box(Node, LampWorking, FVector(.98, 0, 1.265), FVector(.09, .09, .06));
 	HaulerVisuals.Add(H.Id, Node);
 	HaulerParts.Add(H.Id, TPair<UStaticMeshComponent *, UStaticMeshComponent *>(Heap, Light));
 }
@@ -313,10 +321,10 @@ void AStructuresActor::UpdateHaulerVisuals()
 		const FTransform Pose = Frame(Ground, Tilted, Fwd);
 		if (!(*Node)->GetComponentTransform().Equals(Pose, .001))
 			(*Node)->SetWorldTransform(Pose);
-		if (H.Velocity > .05 && FVector::DistSquared(Pose.GetLocation(), Eye) < FMath::Square(180 * UU))
+		if (H.Velocity > .05 && FVector::DistSquared(Pose.GetLocation(), Eye) < FMath::Square(90 * UU))
 		{
 			double &Angle = HaulerWheelAngles.FindOrAdd(H.Id);
-			Angle = FMath::Fmod(Angle + H.Velocity * GetWorld()->GetDeltaSeconds() / .55, UE_DOUBLE_TWO_PI);
+			Angle = FMath::Fmod(Angle + H.Velocity * GetWorld()->GetDeltaSeconds() / .29, UE_DOUBLE_TWO_PI);
 			if (const auto *Wheels = HaulerWheelBatches.Find(H.Id))
 				for (auto *Batch : *Wheels)
 					for (int32 I = 0; I < Batch->GetInstanceCount(); ++I)
@@ -330,12 +338,14 @@ void AStructuresActor::UpdateHaulerVisuals()
 		if (const TPair<UStaticMeshComponent *, UStaticMeshComponent *> *Parts = HaulerParts.Find(H.Id))
 		{
 			const double Fill = double(H.Cargo.Total()) / FHaulerSet::Capacity;
-			const float Height = float(0.75 * Fill);
-			Parts->Key->SetVisibility(Fill > 0.0);
+			const float Height = float(0.36 * Fill);
+			if (Parts->Key->IsVisible() != (Fill > 0.0)) Parts->Key->SetVisibility(Fill > 0.0);
 			if (Fill > 0.0)
 			{
-				Parts->Key->SetRelativeLocation(FVector(-0.85, 0, 1.33 + Height * 0.5) * UU);
-				Parts->Key->SetRelativeScale3D(FVector(3.5, 2.2, FMath::Max(0.02f, Height)));
+				const FVector Position = FVector(.15, 0, .65 + Height * 0.5) * UU;
+				if (!Parts->Key->GetRelativeLocation().Equals(Position, .001)) Parts->Key->SetRelativeLocation(Position);
+				const FVector Scale(1.16, .92, FMath::Max(0.02f, Height));
+				if (!Parts->Key->GetRelativeScale3D().Equals(Scale, .0001)) Parts->Key->SetRelativeScale3D(Scale);
 			}
 			// Green working, amber waiting its turn (queued, following, at a junction), red stuck (no route, deadlock).
 			const bool bWaiting =

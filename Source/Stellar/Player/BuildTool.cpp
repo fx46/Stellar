@@ -39,7 +39,7 @@ AAstronautPawn *UAstronautBuildTool::Pawn() const
 void UAstronautBuildTool::ToggleBuildMode()
 {
 	bBuildMode = !bBuildMode;
-	Pawn()->Toast(bBuildMode ? TEXT("Build mode: 1-4 type, 5 road, 6 hauler, R rotate, LMB place, RMB or X remove, T to leave") : TEXT("Build mode off"),
+	Pawn()->Toast(bBuildMode ? TEXT("Build mode: 1-4 type, 5 foundation, 6 cargo bot, R rotate, LMB place, RMB or X remove, T to leave") : TEXT("Build mode off"),
 				  FLinearColor(0.85f, 0.75f, 0.4f));
 }
 
@@ -74,7 +74,7 @@ void UAstronautBuildTool::HandleBuildKeys(const FPlayerKeys &Keys, bool bShift)
 		ReassignId = 0;
 		bRoadMode = false;
 		bRoadStarted = false;
-		Pawn()->Toast(FString::Printf(TEXT("Hauler: LMB the depot or machine to load at, then where to unload; %s; it drives the roads"),
+		Pawn()->Toast(FString::Printf(TEXT("Cargo bot: LMB the depot or machine to load at, then where to unload; %s; it drives the foundation network"),
 										*Construction::Describe(FHaulerSet::Cost())),
 					  FLinearColor(0.85f, 0.75f, 0.4f));
 	}
@@ -85,7 +85,7 @@ void UAstronautBuildTool::HandleBuildKeys(const FPlayerKeys &Keys, bool bShift)
 		bHaulerMode = false;
 		HaulerSource = 0;
 		ReassignId = 0;
-		Pawn()->Toast(FString::Printf(TEXT("Road: LMB start, LMB end (chains on), RMB cancel; %.1f Stone per metre, ramps up to %.0f%%"),
+		Pawn()->Toast(FString::Printf(TEXT("Foundation: LMB start, LMB end (chains on), RMB cancel; %.1f Stone per metre, ramps up to %.0f%%"),
 										Construction::RoadStonePerMetre, Roads::MaxGrade * 100),
 					  FLinearColor(0.85f, 0.75f, 0.4f));
 	}
@@ -199,9 +199,9 @@ void UAstronautBuildTool::RemoveAt(const FVector3d &Hit)
 	if (const uint32 Hauler = S->HaulerAt(Hit))
 	{
 		if (S->RemoveHaulerPaid(Hauler, P->Inventory, P->Suit.bGodMode, Why))
-			P->Toast(FString::Printf(TEXT("Dismantled hauler #%u%s%s"), Hauler, Why.IsEmpty() ? TEXT("") : TEXT(", "), *Why), FLinearColor(1.f, 0.8f, 0.5f));
+			P->Toast(FString::Printf(TEXT("Dismantled cargo bot #%u%s%s"), Hauler, Why.IsEmpty() ? TEXT("") : TEXT(", "), *Why), FLinearColor(1.f, 0.8f, 0.5f));
 		else
-			P->Toast(FString::Printf(TEXT("Hauler #%u: %s"), Hauler, *Why), FLinearColor(1.f, 0.5f, 0.3f));
+			P->Toast(FString::Printf(TEXT("Cargo bot #%u: %s"), Hauler, *Why), FLinearColor(1.f, 0.5f, 0.3f));
 		return;
 	}
 	if (Hovered != 0)
@@ -219,9 +219,9 @@ void UAstronautBuildTool::RemoveAt(const FVector3d &Hit)
 	{
 		const uint32 Id = Road->Id;
 		if (S->RemoveRoadPaid(Id, P->Inventory, P->Suit.bGodMode, Why))
-			P->Toast(FString::Printf(TEXT("Removed road #%u%s%s"), Id, Why.IsEmpty() ? TEXT("") : TEXT(", "), *Why), FLinearColor(1.f, 0.8f, 0.5f));
+			P->Toast(FString::Printf(TEXT("Removed foundation #%u%s%s"), Id, Why.IsEmpty() ? TEXT("") : TEXT(", "), *Why), FLinearColor(1.f, 0.8f, 0.5f));
 		else
-			P->Toast(FString::Printf(TEXT("Road #%u: %s"), Id, *Why), FLinearColor(1.f, 0.5f, 0.3f));
+			P->Toast(FString::Printf(TEXT("Foundation #%u: %s"), Id, *Why), FLinearColor(1.f, 0.5f, 0.3f));
 	}
 }
 
@@ -238,7 +238,7 @@ void UAstronautBuildTool::UpdateRoad(const FPlayerKeys &Keys, const FVector3d &H
 		Placement = FPlacementCheck();
 		Placement.Position = Start;
 		Placement.bValid = bInReachToPlace;
-		Placement.Reason = bInReachToPlace ? TEXT("road start (snaps to pad edges and road ends)") : TEXT("too far - walk closer, or plan it from above (O)");
+		Placement.Reason = bInReachToPlace ? TEXT("foundation start (snaps to pad edges and foundation ends)") : TEXT("too far - walk closer, or plan it from above (O)");
 		if (bReady && Keys.Pressed(EKeys::LeftMouseButton) && bInReachToPlace)
 		{
 			RoadStart = Start;
@@ -252,7 +252,7 @@ void UAstronautBuildTool::UpdateRoad(const FPlayerKeys &Keys, const FVector3d &H
 	Placement = FPlacementCheck();
 	Placement.Position = RoadPlacement.Road.End;
 	Placement.bValid = RoadPlacement.bValid;
-	Placement.Reason = TEXT("road ") + RoadPlacement.Reason;
+	Placement.Reason = TEXT("foundation ") + RoadPlacement.Reason;
 	if (Placement.bValid && !P->Suit.bGodMode)
 	{
 		if (Construction::CanPay(P->Inventory, RoadPlacement.Cost))
@@ -260,7 +260,7 @@ void UAstronautBuildTool::UpdateRoad(const FPlayerKeys &Keys, const FVector3d &H
 		else
 		{
 			Placement.bValid = false;
-			Placement.Reason = TEXT("road needs ") + Construction::Describe(RoadPlacement.Cost, &P->Inventory);
+			Placement.Reason = TEXT("foundation needs ") + Construction::Describe(RoadPlacement.Cost, &P->Inventory);
 		}
 	}
 	FRoadCheck Shown = RoadPlacement;
@@ -272,7 +272,7 @@ void UAstronautBuildTool::UpdateRoad(const FPlayerKeys &Keys, const FVector3d &H
 	{
 		bRoadStarted = false;
 		S->HideRoadPreview();
-		P->Toast(TEXT("Road cancelled"));
+		P->Toast(TEXT("Foundation cancelled"));
 		return;
 	}
 	if (Keys.Pressed(EKeys::LeftMouseButton))
@@ -283,7 +283,7 @@ void UAstronautBuildTool::UpdateRoad(const FPlayerKeys &Keys, const FVector3d &H
 		{
 			if (const uint32 Id = S->PlaceRoadPaid(RoadPlacement, P->Inventory, P->Suit.bGodMode, Why))
 			{
-				P->Toast(FString::Printf(TEXT("Built road #%u: %.0f m, grade %+.0f%%, for %s"), Id, RoadPlacement.Road.Run(),
+				P->Toast(FString::Printf(TEXT("Built foundation #%u: %.0f m, grade %+.0f%%, for %s"), Id, RoadPlacement.Road.Run(),
 										 RoadPlacement.Road.Grade() * 100, *Construction::Describe(Cost)),
 						 FLinearColor(0.6f, 1.f, 0.6f));
 				RoadStart = RoadPlacement.Road.End; // the next segment starts where this one ends
@@ -309,23 +309,23 @@ void UAstronautBuildTool::UpdateHauler(const FPlayerKeys &Keys, const FVector3d 
 	if (AimedHauler != 0)
 	{
 		Placement.bValid = bInReachToPlace;
-		Placement.Reason = bInReachToPlace ? FString::Printf(TEXT("LMB: give hauler #%u a new loop (it keeps its cargo)"), AimedHauler)
+		Placement.Reason = bInReachToPlace ? FString::Printf(TEXT("LMB: give cargo bot #%u a new loop (it keeps its cargo)"), AimedHauler)
 										   : TEXT("too far - walk closer, or plan it from above (O)");
 	}
 	else if (HaulerSource == 0)
 	{
 		Placement.bValid = bStop && bInReachToPlace;
-		Placement.Reason = !bStop ? (ReassignId != 0 ? FString::Printf(TEXT("hauler #%u: aim at where it should load (RMB cancels)"), ReassignId)
-												   : FString(TEXT("hauler: aim at the depot or machine to load at")))
+		Placement.Reason = !bStop ? (ReassignId != 0 ? FString::Printf(TEXT("cargo bot #%u: aim at where it should load (RMB cancels)"), ReassignId)
+												   : FString(TEXT("cargo bot: aim at the depot or machine to load at")))
 					   : !bInReachToPlace ? TEXT("too far - walk closer, or plan it from above (O)")
-										  : FString::Printf(TEXT("hauler loads at %s #%u"), FStructureSet::NameOf(Under->Type), Under->Id);
+										  : FString::Printf(TEXT("cargo bot loads at %s #%u"), FStructureSet::NameOf(Under->Type), Under->Id);
 	}
 	else
 	{
 		FString Why;
 		Placement.bValid = bStop && S->CheckHauler(HaulerSource, Under->Id, Why);
-		Placement.Reason = !bStop ? TEXT("hauler: aim at where to unload (RMB cancels)") : !Placement.bValid ? TEXT("hauler: ") + Why
-			: FString::Printf(TEXT("hauler unloads at %s #%u"), FStructureSet::NameOf(Under->Type), Under->Id);
+		Placement.Reason = !bStop ? TEXT("cargo bot: aim at where to unload (RMB cancels)") : !Placement.bValid ? TEXT("cargo bot: ") + Why
+			: FString::Printf(TEXT("cargo bot unloads at %s #%u"), FStructureSet::NameOf(Under->Type), Under->Id);
 		if (Placement.bValid && !P->Suit.bGodMode && ReassignId == 0)
 		{
 			if (Construction::CanPay(P->Inventory, FHaulerSet::Cost()))
@@ -333,7 +333,7 @@ void UAstronautBuildTool::UpdateHauler(const FPlayerKeys &Keys, const FVector3d 
 			else
 			{
 				Placement.bValid = false;
-				Placement.Reason = TEXT("hauler needs ") + Construction::Describe(FHaulerSet::Cost(), &P->Inventory);
+				Placement.Reason = TEXT("cargo bot needs ") + Construction::Describe(FHaulerSet::Cost(), &P->Inventory);
 			}
 		}
 	}
@@ -345,7 +345,7 @@ void UAstronautBuildTool::UpdateHauler(const FPlayerKeys &Keys, const FVector3d 
 		{
 			HaulerSource = 0;
 			ReassignId = 0;
-			P->Toast(TEXT("Hauler cancelled"));
+			P->Toast(TEXT("Cargo bot cancelled"));
 		}
 		else
 			RemoveAt(Hit);
@@ -361,7 +361,7 @@ void UAstronautBuildTool::UpdateHauler(const FPlayerKeys &Keys, const FVector3d 
 	if (AimedHauler != 0)
 	{
 		ReassignId = AimedHauler;
-		P->Toast(FString::Printf(TEXT("Hauler #%u: LMB where it should load, then where to unload"), AimedHauler), FLinearColor(0.85f, 0.75f, 0.4f));
+		P->Toast(FString::Printf(TEXT("Cargo bot #%u: LMB where it should load, then where to unload"), AimedHauler), FLinearColor(0.85f, 0.75f, 0.4f));
 		return;
 	}
 	if (HaulerSource == 0)
@@ -374,22 +374,22 @@ void UAstronautBuildTool::UpdateHauler(const FPlayerKeys &Keys, const FVector3d 
 	if (ReassignId != 0)
 	{
 		if (S->ReassignHauler(ReassignId, HaulerSource, Under->Id, Why))
-			P->Toast(FString::Printf(TEXT("Hauler #%u now runs %s #%u -> %s #%u"), ReassignId, FStructureSet::NameOf(S->GetSet().Find(HaulerSource)->Type),
+			P->Toast(FString::Printf(TEXT("Cargo bot #%u now runs %s #%u -> %s #%u"), ReassignId, FStructureSet::NameOf(S->GetSet().Find(HaulerSource)->Type),
 									 HaulerSource, FStructureSet::NameOf(Under->Type), Under->Id),
 					 FLinearColor(0.6f, 1.f, 0.6f));
 		else
-			P->Toast(FString::Printf(TEXT("Can't reassign hauler #%u: %s"), ReassignId, *Why), FLinearColor(1.f, 0.5f, 0.3f));
+			P->Toast(FString::Printf(TEXT("Can't reassign cargo bot #%u: %s"), ReassignId, *Why), FLinearColor(1.f, 0.5f, 0.3f));
 		HaulerSource = 0;
 		ReassignId = 0;
 		return;
 	}
 	const FBuildCost Cost = P->Suit.bGodMode ? FBuildCost() : FHaulerSet::Cost();
 	if (const uint32 Id = S->PlaceHaulerPaid(HaulerSource, Under->Id, P->Inventory, P->Suit.bGodMode, Why))
-		P->Toast(FString::Printf(TEXT("Hauler #%u: %s #%u -> %s #%u, for %s"), Id, FStructureSet::NameOf(S->GetSet().Find(HaulerSource)->Type), HaulerSource,
+		P->Toast(FString::Printf(TEXT("Cargo bot #%u: %s #%u -> %s #%u, for %s"), Id, FStructureSet::NameOf(S->GetSet().Find(HaulerSource)->Type), HaulerSource,
 								 FStructureSet::NameOf(Under->Type), Under->Id, *Construction::Describe(Cost)),
 				 FLinearColor(0.6f, 1.f, 0.6f));
 	else
-		P->Toast(FString::Printf(TEXT("Can't build the hauler: %s"), *Why), FLinearColor(1.f, 0.5f, 0.3f));
+		P->Toast(FString::Printf(TEXT("Can't build the cargo bot: %s"), *Why), FLinearColor(1.f, 0.5f, 0.3f));
 	HaulerSource = 0;
 	ReassignId = 0;
 }
@@ -425,7 +425,7 @@ void UAstronautBuildTool::UpdateInspect(const FVector3d &Hit, bool bHit)
 	Inspect.Add(FString::Printf(TEXT("%s, hardness x%.1f"), FPlanetField::MaterialName(Rock.Material), Rock.Hardness));
 	if (Hovered == 0)
 		if (const FRoad *Road = Structures->GetRoads().At(Hit))
-			Inspect.Add(FString::Printf(TEXT("Road #%u: %.0f m, grade %+.0f%%, %.0f m wide, %d lanes"), Road->Id, Road->Run(), Road->Grade() * 100,
+			Inspect.Add(FString::Printf(TEXT("Foundation #%u: %.0f m, grade %+.0f%%, %.0f m wide, %d lanes"), Road->Id, Road->Run(), Road->Grade() * 100,
 										Road->Width, int32(Road->Lanes)));
 	if (const FDeposit *D = T.Field.DepositAt(Hit - N * 1.0))
 		Inspect.Add(D->Name);

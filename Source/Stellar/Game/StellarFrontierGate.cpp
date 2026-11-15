@@ -76,6 +76,44 @@ void AStellarAutomation::BuildFrontierGate()
 				}
 		}
 	};
+	if (Only == TEXT("bots"))
+	{
+		const auto Spot=MakeShared<FVector3d>(F->At(-18,17,0));
+		const auto Heading=MakeShared<FVector3d>(W->SiteForward);
+		Steps.Add(WaitIdle(1));
+		Steps.Add(Do([this,St,F,W,Spot,Heading]()
+		{
+			for (const auto& H : St->GetHaulers().All())
+				if (H.Source==F->GetState().OreDepot) { *Spot=H.Position; *Heading=H.Heading; break; }
+			St->SetSimulationSpeed(0); // Art inspection on a real deck; delivery is verified separately.
+            for (const auto& R : St->GetRoads().All())
+                if (FMath::Abs(R.Grade())<.01 && FVector3d::Dist((R.Start+R.End)*.5,W->GetTestSite().Centre)<80)
+                {
+                    *Spot=(R.Start+R.End)*.5+R.Right()*R.Width*.25; *Heading=R.Axis();
+                    if (auto* H=St->GetHaulers().Find(St->GetHaulers().All()[0].Id)) { H->Position=*Spot; H->Heading=*Heading; }
+                    break;
+                }
+            UE_LOG(LogTemp,Display,TEXT("Small robots: %d components for %d units; %d deck instances"),St->NumHaulerComponents(),St->GetHaulers().All().Num(),St->NumRoadInstances());
+            Check(St->NumHaulerComponents()<=St->GetHaulers().All().Num()*12,TEXT("compact robots remain within twelve components each"));
+			Check(St->NumRoadInstances()<=St->GetRoads().All().Num()*64,TEXT("navigation deck geometry stays within sixty-four instances per segment"));
+		}));
+		View(TEXT("bot_01_daylight"),[P,W,Spot,Heading]()
+		{
+			W->SetSun(36,300);
+			const auto Up=Spot->GetSafeNormal(), Side=Up.Cross(*Heading).GetSafeNormal();
+			P->DirectFreeCam(*Spot+*Heading*3.8+Side*3.4+Up*1.65,*Spot+Up*.65);
+		});
+		View(TEXT("bot_02_foundations"),[P,W]()
+		{
+			const auto& S=W->GetTestSite();
+			P->DirectFreeCam(S.At(-8,8,2.2),S.At(-12,35,.2));
+		});
+		View(TEXT("bot_03_planning"),[P,W]()
+		{
+			P->DirectPlanning(W->GetTestSite().At(-8,-30,0),155,-53,W->SiteForward);
+		});
+		return;
+	}
 	if (Only == TEXT("cutplan"))
 	{
 		P->SetCleanCapture(false);

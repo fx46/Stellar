@@ -165,7 +165,7 @@ void AStellarHUD::RefreshPlanning(const AAstronautPawn* P, const AStellarWorld* 
 		if (!H.Blocked.IsEmpty()) FleetRows.Add({H.Blocked, Warm});
 	}
 	if (Visible.Num() > 4) FleetRows.Add({FString::Printf(TEXT("+ %d vehicles; inspect for details"), Visible.Num() - 4), Muted});
-	if (Visible.IsEmpty()) FleetRows.Add({TEXT("No haulers assigned"), Muted});
+	if (Visible.IsEmpty()) FleetRows.Add({TEXT("No cargo bots assigned"), Muted});
 }
 
 void AStellarHUD::DrawCutPreview(const AAstronautPawn* P)
@@ -391,11 +391,11 @@ void AStellarHUD::DrawHUD()
 	}
 	else if (P->IsBuildMode() && Mode != EViewMode::FreeCam)
 	{
-		Tool = FString::Printf(TEXT("CONSTRUCTION / %s"), P->IsRoadMode() ? TEXT("ROAD") : P->IsHaulerMode() ? TEXT("HAULER") : FStructureSet::NameOf(P->GetBuildType()));
+		Tool = FString::Printf(TEXT("CONSTRUCTION / %s"), P->IsRoadMode() ? TEXT("NAV DECK") : P->IsHaulerMode() ? TEXT("CARGO BOT") : FStructureSet::NameOf(P->GetBuildType()));
 		ToolColor = Warm;
 		const auto& C = P->GetPlacement();
 		Commands.Add({P->HasPlacementTarget() ? (C.bValid ? TEXT("Ready / ") : TEXT("Blocked / ")) + C.Reason : FString(TEXT("Aim at the ground")), C.bValid ? Cool : Warning});
-		Commands.Add({TEXT("1 pad  2 depot  3 beacon  4 refinery  5 road  6 hauler | LMB place | RMB/X remove | R/wheel rotate | B snap | T close"), Muted});
+		Commands.Add({TEXT("1 pad  2 depot  3 beacon  4 refinery  5 foundation  6 cargo bot | LMB place | RMB/X remove | R/wheel rotate | B snap | T close"), Muted});
 	}
 	else if (Planning)
 	{
