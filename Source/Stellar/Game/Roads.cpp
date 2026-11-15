@@ -1,4 +1,7 @@
 #include "Game/Roads.h"
+#include <queue>
+#include <vector>
+#include <functional>
 #include "Game/Structures.h"
 #include "Serialization/Archive.h"
 #include "Algo/Reverse.h"
@@ -542,14 +545,13 @@ bool FLaneGraph::FindRoute(const FVector3d& From, const FVector3d& Heading, cons
 	}
 	TArray<bool> Done;
 	Done.Init(false, N);
-	for (;;)
+	using FPendingLane=std::pair<double,int32>;
+	std::priority_queue<FPendingLane,std::vector<FPendingLane>,std::greater<FPendingLane>> PendingLanes;
+	for(int32 I=0;I<N;++I) if(Best[I]<Inf) PendingLanes.emplace(Best[I],I);
+	while(!PendingLanes.empty())
 	{
-		int32 U = INDEX_NONE;
-		for (int32 I = 0; I < N; I++)
-			if (!Done[I] && Best[I] < Inf && (U == INDEX_NONE || Best[I] < Best[U]))
-				U = I;
-		if (U == INDEX_NONE)
-			break;
+		const auto [PendingCost,U]=PendingLanes.top();PendingLanes.pop();
+		if(Done[U] || PendingCost>Best[U]) continue;
 		Done[U] = true;
 		for (const int32 C : Out[U])
 		{
@@ -558,6 +560,7 @@ bool FLaneGraph::FindRoute(const FVector3d& From, const FVector3d& Heading, cons
 			if (!Done[Con.To] && Cost < Best[Con.To])
 			{
 				Best[Con.To] = Cost;
+				PendingLanes.emplace(Cost,Con.To);
 				PrevConnector[Con.To] = C;
 				bOnRoadEntry[Con.To] = false;
 			}

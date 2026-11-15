@@ -32,7 +32,7 @@ namespace
 		return D - U * D.Dot(U);
 	}
 
-	/** Whether two hauler footprints (FHaulerSet::Length by 2.5 m along their headings, grown by
+	/** Whether two hauler footprints (FHaulerSet::Length by Width along their headings, grown by
 	 * Margin) overlap: separating axes in the level plane at A. */
 	bool Footprints(const FVector3d& PA, const FVector3d& HA, const FVector3d& PB, const FVector3d& HB, double Margin)
 	{
@@ -41,7 +41,7 @@ namespace
 		if (FA.IsNearlyZero() || FB.IsNearlyZero())
 			return FVector3d::Dist(PA, PB) < FHaulerSet::Length + Margin;
 		const FVector3d RA = Up.Cross(FA), RB = Up.Cross(FB);
-		const double HL = FHaulerSet::Length * 0.5 + Margin * 0.5, HW = 1.25 + Margin * 0.5;
+		const double HL = FHaulerSet::Length * 0.5 + Margin * 0.5, HW = FHaulerSet::Width * .5 + Margin * 0.5;
 		const FVector3d D = PB - PA;
 		for (const FVector3d& Axis : {FA, RA, FB, RB})
 			if (FMath::Abs(D.Dot(Axis)) > HL * (FMath::Abs(FA.Dot(Axis)) + FMath::Abs(FB.Dot(Axis))) + HW * (FMath::Abs(RA.Dot(Axis)) + FMath::Abs(RB.Dot(Axis))))

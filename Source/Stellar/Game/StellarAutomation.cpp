@@ -53,7 +53,8 @@ AStellarAutomation::AStellarAutomation()
 void AStellarAutomation::StartIfRequested(UWorld *World)
 {
 	FString Shots, Trial, Visual, Quick, GateDir, FrontierDir, YardDir;
-	const bool bYard=FParse::Value(FCommandLine::Get(),TEXT("-yard="),YardDir);
+	const bool bFleet=FParse::Value(FCommandLine::Get(),TEXT("-fleetbench="),YardDir);
+	const bool bYard=FParse::Value(FCommandLine::Get(),TEXT("-yard="),YardDir) || bFleet;
     const bool bFrontier=FParse::Value(FCommandLine::Get(),TEXT("-frontier="),FrontierDir) || bYard;
     if (bYard) FrontierDir=YardDir;
 	const bool bQuick = FParse::Value(FCommandLine::Get(), TEXT("-quickbench="), Quick);

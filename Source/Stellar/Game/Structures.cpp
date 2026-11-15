@@ -1155,8 +1155,8 @@ bool AStructuresActor::RemoveRoad(uint32 Id)
 	{
 		const FVector3d D=H.Position-Road->Start;
 		const FVector3d Side=H.Position.GetSafeNormal().Cross(H.Heading);
-		const double Extra=FHaulerSet::Length*.5*FMath::Abs(H.Heading.Dot(Road->Axis()))+1.25*FMath::Abs(Side.Dot(Road->Axis()));
-		const double Lateral=FHaulerSet::Length*.5*FMath::Abs(H.Heading.Dot(Road->Right()))+1.25*FMath::Abs(Side.Dot(Road->Right()));
+		const double Extra=FHaulerSet::Length*.5*FMath::Abs(H.Heading.Dot(Road->Axis()))+FHaulerSet::Width*.5*FMath::Abs(Side.Dot(Road->Axis()));
+		const double Lateral=FHaulerSet::Length*.5*FMath::Abs(H.Heading.Dot(Road->Right()))+FHaulerSet::Width*.5*FMath::Abs(Side.Dot(Road->Right()));
 		const double Along=D.Dot(Road->Axis());
 		if(Along>=-Extra && Along<=Road->Length()+Extra && FMath::Abs(D.Dot(Road->Right()))<=Road->Width*.5+Lateral && FMath::Abs(D.Dot(Road->Up()))<3)return false;
 	}

@@ -222,6 +222,9 @@ public:
 	int32 NumRoadInstances() const;
 	/** Components drawing the haulers (each a node and its boxes). */
 	int32 NumHaulerComponents() const;
+	double GetHaulerPresentationMs() const { return HaulerPresentationMs; }
+	int32 GetHaulerGroundQueries() const { return HaulerGroundQueries; }
+	bool GetHaulerVisualPose(uint32 Id, FTransform& Pose) const;
 	/** A machine's status light (a component of its own, so its material can change), or null. */
 	UStaticMeshComponent* GetStatusLamp(uint32 Id) const;
 
@@ -366,6 +369,15 @@ private:
 	TMap<uint32,double> HaulerWheelAngles;
 	void AddHaulerVisuals(const FHauler& H);
 	void RemoveHaulerVisuals(uint32 Id);
+	struct FHaulerPoseInput
+	{
+		FVector3d Position=FVector3d::ZeroVector, Heading=FVector3d::ZeroVector;
+		uint32 TerrainVersion=MAX_uint32, RoadVersion=MAX_uint32;
+	};
+	TMap<uint32,FHaulerPoseInput> HaulerPoseInputs;
+	FTransform HaulerPlanetFrame=FTransform::Identity;
+	double HaulerPresentationMs = 0;
+	int32 HaulerGroundQueries = 0;
 	void UpdateHaulerVisuals();
 	TSharedPtr<FFactory> Factory;
 	/** The factory runs at a fixed step, so it behaves the same at any frame rate. */

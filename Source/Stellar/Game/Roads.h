@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "Game/Construction.h"
+#include "Game/RobotTrafficProfile.h"
 #include "Terrain/TerrainEdits.h"
 
 class FStructureSet;
@@ -208,13 +209,13 @@ public:
 	/** Road ends closer than this are one node. */
 	static constexpr double JoinTolerance = 1.0;
 	/** Lanes shorter than this are reserved whole: a vehicle may not stop on them. */
-	static constexpr double MinWaitingLane = 9.0;
+	static constexpr double MinWaitingLane = CargoRobotTraffic::MinWaitingLane;
 	static constexpr double JointRadius = 2.5;
 	/** The smallest and largest junction radius. Between, it grows as the arms close up, so that a
 	 * vehicle waiting at one arm's stop line is clear of traffic turning between the others. */
 	static constexpr double JunctionRadius = 3.5;
 	static constexpr double MaxJunctionRadius = 8.0;
-	/** Half a lane plus a hauler's half width: how far a vehicle reaches from its lane's axis... */
+	/** Conservative legacy junction reach, retained while the smaller body/gap permits denser lanes. */
 	static constexpr double VehicleReach = 2.75;
 
 	void Build(const FRoadSet& Roads);

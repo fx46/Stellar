@@ -4,6 +4,7 @@
 #include "Game/Items.h"
 #include "Game/Construction.h"
 #include "Game/Roads.h"
+#include "Game/RobotTrafficProfile.h"
 
 class FFactory;
 class FStructureSet;
@@ -111,10 +112,11 @@ public:
 	/** The longest off-road leg: from a stop (or the hauler) to a road end, or stop to stop. */
 	static constexpr double AccessReach = 16.0;
 	/** How far outside a structure's footprint a hauler stops. */
-	static constexpr double StopMargin = 2.5;
+	static constexpr double StopMargin = CargoRobotTraffic::StopMargin;
 	/** Body length; the gap it keeps to the hauler ahead when stopped. */
-	static constexpr double Length = 6.0;
-	static constexpr double StandGap = 2.0;
+	static constexpr double Length = CargoRobotTraffic::Length;
+	static constexpr double Width = CargoRobotTraffic::Width;
+	static constexpr double StandGap = CargoRobotTraffic::StandGap;
 	/** m/s^2: gentle acceleration, firm but comfortable braking. */
 	static constexpr double Accel = 1.5;
 	static constexpr double Brake = 3.0;

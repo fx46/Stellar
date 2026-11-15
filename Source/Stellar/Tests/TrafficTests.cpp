@@ -100,7 +100,7 @@ namespace
 		FVector3d FA, RA, FB, RB;
 		Axes(A, FA, RA);
 		Axes(B, FB, RB);
-		const double HL = FHaulerSet::Length * 0.5, HW = 1.25;
+		const double HL = 2.6 * 0.5, HW = 1.5 * .5; // rendered cargo robot bounds
 		const FVector3d D = B.Position - A.Position;
 		for (const FVector3d& Axis : {FA, RA, FB, RB})
 		{
@@ -194,7 +194,10 @@ bool FStellarTrafficLanes::RunTest(const FString&)
 	int32 Short = 0;
 	for (const FLane& L : GS.Lanes())
 		Short += L.bShort ? 1 : 0;
-	TestEqual(TEXT("a 10 m arm into a junction is too short to wait on (both its lanes)"), Short, 2);
+	TestEqual(TEXT("a 10 m arm has room for the compact robot and its waiting clearance"), Short, 0);
+    FTown Tiny;Tiny.Road(0,0,6,0);Tiny.Road(6,0,6,20);Tiny.Road(6,0,26,0);
+    FLaneGraph GT;GT.Build(Tiny.Roads);int32 TinyShort=0;for(const auto& L:GT.Lanes())TinyShort+=L.bShort?1:0;
+    TestEqual(TEXT("a six metre arm still reserves through, rather than parking in the junction"),TinyShort,2);
 	return true;
 }
 
@@ -415,11 +418,11 @@ bool FStellarTrafficDeadlock::RunTest(const FString&)
 	// each needs room on the lane the next one stands on. Reported, not prevented; removing one
 	// breaks it.
 	FTown T;
-	const double S = 18.0, H = S * 0.866;
+	const double S = 12.0, H = S * 0.866; // Shorter triangle still congests compact robots.
 	T.Road(0, 0, S, 0, true, 1);
 	T.Road(S, 0, S * 0.5, H, true, 1);
 	T.Road(S * 0.5, H, 0, 0, true, 1);
-	const uint32 DA = T.Depot(-7.8, -4.5), DB = T.Depot(S + 7.8, -4.5), DC = T.Depot(S * 0.5, H + 9.0);
+	const uint32 DA = T.Depot(-13., -7.5), DB = T.Depot(S + 13., -7.5), DC = T.Depot(S * 0.5, H + 15.0);
 	const uint32 X = T.Haulers.Add(DC, DA, T.At(S * 0.5, 0));
 	const uint32 Y = T.Haulers.Add(DA, DB, T.At(S * 0.75, H * 0.5));
 	const uint32 Z = T.Haulers.Add(DB, DC, T.At(S * 0.25, H * 0.5));
@@ -477,6 +480,52 @@ bool FStellarTrafficRestoreCrossing::RunTest(const FString&)
 	TestEqual(TEXT("restored crossing traffic never overlaps"),Contacts,0);
 	TestEqual(TEXT("ore reaches its target"),T.In(B,EItemType::IronOre),80);
 	TestEqual(TEXT("stone reaches its target"),T.In(D,EItemType::Stone),80);
+	return true;
+}
+
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FSmallRobotLegacyQueue,"Stellar.Traffic.LegacyQueueMigration",TrafficTestFlags)
+bool FSmallRobotLegacyQueue::RunTest(const FString&)
+{
+	FTown T;const auto A=T.Depot(0,0),B=T.Depot(64,0);const auto Road=T.Road(8,0,56,0);
+	T.Stock(A,EItemType::IronOre,400);
+	FLaneGraph OldGraph;OldGraph.Build(T.Roads);
+	const FLane* Lane=nullptr;
+	for(const auto& L:OldGraph.Lanes()) if(L.Road==Road && L.Dir().Dot(T.Fwd)>.9) {Lane=&L;break;}
+	if(!TestNotNull(TEXT("forward lane exists"),Lane))return false;
+	TArray<FVector3d> SavedPositions;
+	for(int32 I=0;I<4;++I)
+	{
+		const auto Id=T.Haulers.Add(A,B,Lane->Start+Lane->Dir()*(6+I*8));
+		auto* H=T.Haulers.Find(Id);H->Heading=T.Fwd;H->Task=EHaulerTask::ToTarget;
+		T.Factory.Collect(A,H->Cargo,EItemType::IronOre,2);SavedPositions.Add(H->Position);
+	}
+	// Actual v1 record layout, with old eight-metre queue spacing and cargo aboard.
+	FBufferArchive Bytes;int32 Version=1,Count=4;uint32 Next=5;Bytes<<Version<<Next<<Count;
+	for(const auto& Item:T.Haulers.All())
+	{
+		FHauler H=Item;uint8 Task=uint8(H.Task);
+		Bytes<<H.Id<<H.BodyId<<H.Source<<H.Target<<Task<<H.Position<<H.Heading<<H.Transfer;H.Cargo.Serialize(Bytes);
+	}
+	FMemoryReader Reader(Bytes);FHaulerSet Loaded;Loaded.Serialize(Reader);
+	TestFalse(TEXT("legacy queue reads under the compact profile"),Reader.IsError());T.Haulers=MoveTemp(Loaded);
+	for(int32 I=0;I<4;++I)
+	{
+		auto* H=T.Haulers.Find(I+1);
+		TestTrue(TEXT("loading preserves each queued position exactly"),H->Position==SavedPositions[I]);
+		TestEqual(TEXT("loading preserves boarded cargo"),H->Cargo.Count(EItemType::IronOre),2);
+		H->Program.bRepeat=false;
+	}
+	int32 Contacts=0,Drift=0;
+	for(int32 Step=0;Step<600;++Step)
+	{
+		T.Step();Drift+=T.Total(EItemType::IronOre)!=400;
+		const auto& All=T.Haulers.All();
+		for(int32 I=0;I<All.Num();++I)for(int32 J=I+1;J<All.Num();++J)Contacts+=Touch(All[I],All[J]);
+	}
+	TestEqual(TEXT("migrated queued bodies never overlap"),Contacts,0);
+	TestEqual(TEXT("queued freight is conserved on every tick"),Drift,0);
+	TestEqual(TEXT("all queued cargo is delivered"),T.In(B,EItemType::IronOre),8);
 	return true;
 }
 

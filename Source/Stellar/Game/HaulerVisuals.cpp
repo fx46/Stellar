@@ -17,6 +17,9 @@
 #include "Stellar.h"
 #include "Terrain/PlanetTerrainActor.h"
 #include "Components/StaticMeshComponent.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
+#include "HAL/PlatformTime.h"
 
 using Stellar::UU;
 
@@ -296,15 +299,30 @@ void AStructuresActor::RemoveHaulerVisuals(uint32 Id)
 		HaulerVisuals.Remove(Id);
 	}
 	HaulerParts.Remove(Id);
+	HaulerPoseInputs.Remove(Id);
 	HaulerWheelBatches.Remove(Id);
 	HaulerWheelAngles.Remove(Id);
+}
+
+bool AStructuresActor::GetHaulerVisualPose(uint32 Id, FTransform& Pose) const
+{
+	const auto* Node=HaulerVisuals.Find(Id);
+	if (!Node || !*Node) return false;
+	Pose=(*Node)->GetComponentTransform(); return true;
 }
 
 void AStructuresActor::UpdateHaulerVisuals()
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(StellarHaulerPresentation);
+	static const bool Measure=FCString::Strifind(FCommandLine::Get(),TEXT("-fleetbench=")) != nullptr;
+	static const bool DisableCache=FParse::Param(FCommandLine::Get(),TEXT("nofleetposecache"));
+    const double Start=Measure?FPlatformTime::Seconds():0;
+	HaulerGroundQueries=0;
 	if (Terrain == nullptr || !Terrain->IsInitialized())
 		return;
+	const uint32 TerrainVersion=Terrain->GetEdits()->GetVersion(), RoadVersion=Roads.GetRevision();
+	if(!HaulerPlanetFrame.Equals(Terrain->GetActorTransform(),.0001))
+	{ HaulerPoseInputs.Reset(); HaulerPlanetFrame=Terrain->GetActorTransform(); }
 	const auto *Viewer = GetWorld()->GetFirstPlayerController();
 	const FVector Eye = Viewer && Viewer->PlayerCameraManager ? Viewer->PlayerCameraManager->GetCameraLocation() : FVector::ZeroVector;
 	for (const FHauler &H : Haulers.All())
@@ -312,32 +330,41 @@ void AStructuresActor::UpdateHaulerVisuals()
 		TObjectPtr<USceneComponent> *Node = HaulerVisuals.Find(H.Id);
 		if (Node == nullptr || *Node == nullptr)
 			continue;
-		const FVector3d Up = H.Position.GetSafeNormal();
-		// Stand on the road slab where there is one (its top is 5 cm above the centre line),
-		// otherwise on the ground under the hauler.
-		FVector3d Ground = H.Position;
-		FVector3d Along = H.Heading;
-		if (const FRoad *Road = Roads.At(H.Position, 0.5))
+		FTransform Pose=(*Node)->GetComponentTransform();
+		auto& Cached=HaulerPoseInputs.FindOrAdd(H.Id);
+		if(DisableCache || !Cached.Position.Equals(H.Position,1e-9) || !Cached.Heading.Equals(H.Heading,1e-9) ||
+			Cached.TerrainVersion!=TerrainVersion || Cached.RoadVersion!=RoadVersion)
 		{
-			const FVector3d D = Road->End - Road->Start;
-			const double T = FMath::Clamp((H.Position - Road->Start).Dot(D) / FMath::Max(D.SizeSquared(), 1e-6), 0.0, 1.0);
-			const FVector3d OnLine = Road->Start + D * T;
-			Ground = H.Position + Up * ((OnLine.Length() - H.Position.Length()) + 0.05);
-			// Pitch with the ramp along the hauler's own heading (it may be turning across the road).
-			const double Slope = Road->Grade() * H.Heading.Dot(Road->Axis());
-			Along = H.Heading + Up * Slope;
+			const FVector3d Up = H.Position.GetSafeNormal();
+			// Stand on the road slab where there is one (its top is 5 cm above the centre line),
+			// otherwise on the ground under the hauler.
+			FVector3d Ground = H.Position;
+			FVector3d Along = H.Heading;
+			if (const FRoad *Road = Roads.At(H.Position, 0.5))
+			{
+				const FVector3d D = Road->End - Road->Start;
+				const double T = FMath::Clamp((H.Position - Road->Start).Dot(D) / FMath::Max(D.SizeSquared(), 1e-6), 0.0, 1.0);
+				const FVector3d OnLine = Road->Start + D * T;
+				Ground = H.Position + Up * ((OnLine.Length() - H.Position.Length()) + 0.05);
+				// Pitch with the ramp along the hauler's own heading (it may be turning across the road).
+				const double Slope = Road->Grade() * H.Heading.Dot(Road->Axis());
+				Along = H.Heading + Up * Slope;
+			}
+			else
+			{
+				FVector3d Hit;
+				++HaulerGroundQueries;
+				if (Terrain->GetTerrain().Trace(H.Position + Up * 4.0, -Up, 10.0, Terrain->GetEdits(), Hit))
+					Ground = Hit;
+			}
+			const FVector3d Fwd = Along.GetSafeNormal();
+			const FVector3d Tilted = (Up - Fwd * Up.Dot(Fwd)).GetSafeNormal();
+			Pose = Frame(Ground, Tilted, Fwd);
+			if (!(*Node)->GetComponentTransform().Equals(Pose, .001))
+				(*Node)->SetWorldTransform(Pose);
+			Cached.Position=H.Position;Cached.Heading=H.Heading;
+			Cached.TerrainVersion=TerrainVersion;Cached.RoadVersion=RoadVersion;
 		}
-		else
-		{
-			FVector3d Hit;
-			if (Terrain->GetTerrain().Trace(H.Position + Up * 4.0, -Up, 10.0, Terrain->GetEdits(), Hit))
-				Ground = Hit;
-		}
-		const FVector3d Fwd = Along.GetSafeNormal();
-		const FVector3d Tilted = (Up - Fwd * Up.Dot(Fwd)).GetSafeNormal();
-		const FTransform Pose = Frame(Ground, Tilted, Fwd);
-		if (!(*Node)->GetComponentTransform().Equals(Pose, .001))
-			(*Node)->SetWorldTransform(Pose);
 		if (H.Velocity > .05 && FVector::DistSquared(Pose.GetLocation(), Eye) < FMath::Square(90 * UU))
 		{
 			double &Angle = HaulerWheelAngles.FindOrAdd(H.Id);
@@ -372,4 +399,5 @@ void AStructuresActor::UpdateHaulerVisuals()
 				Parts->Value->SetMaterial(0, M);
 		}
 	}
+	if (Measure) HaulerPresentationMs=(FPlatformTime::Seconds()-Start)*1000.;
 }
