@@ -20,9 +20,17 @@ $commandlet = Join-Path $Engine 'Binaries\Win64\UnrealEditor-Cmd.exe'
 if ($RebuildAssets) {
     & $commandlet $project -run=pythonscript "-script=$PSScriptRoot\build_frontier_assets.py" -unattended -nosplash -nullrhi "-abslog=$Out\assets.log"
     if ($LASTEXITCODE -ne 0) { throw 'Industrial asset bake failed' }
+    & $commandlet $project -run=pythonscript "-script=$PSScriptRoot\build_quarry_assets.py" -unattended -nosplash -nullrhi "-abslog=$Out\quarry-assets.log"
+    if ($LASTEXITCODE -ne 0) { throw 'Quarry asset bake failed' }
 }
 & $commandlet $project '-ExecCmds=Automation RunTests Stellar' '-TestExit=Automation Test Queue Empty' -unattended -nosplash -nullrhi "-abslog=$Out\tests.log"
 if ($LASTEXITCODE -ne 0) { throw 'Regression tests failed' }
+$testLog = Get-Content -LiteralPath "$Out\tests.log" -Raw
+if ($testLog -match 'Test Completed\. Result=\{Fail' -or
+    $testLog -notmatch 'Test Completed\. Result=\{Success\}' -or
+    $testLog -notmatch 'Automation Test Queue Empty \d+ tests performed') {
+    throw 'Regression tests failed or did not complete; Unreal can exit zero despite failed tests'
+}
 function RunScene([string]$Name, [string]$Flag) {
     $directory = Join-Path $Out $Name
     New-Item -ItemType Directory -Force -Path $directory | Out-Null

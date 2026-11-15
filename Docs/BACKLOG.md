@@ -8,6 +8,8 @@ Construction/traffic corrections in this slice: occupied-road removal is refused
 
 HUD follow-up: [readable instruments and responsive layout](HUD_READABILITY_PASS.md) now separate status, excavation, selection, stock and fleet panels. Item readouts are paged, expensive summaries refresh at 4 Hz, and unchanged text layout is cached. The interface still uses the native canvas; UMG, rebindable input and new planning port/link overlays remain open.
 
+Quarry follow-up: [the environment pass](QUARRY_ENVIRONMENT_PASS.md) now supplies editable stepped/chipped faces, 512px rock detail, ground/ledge scree, gravel shoulders and real-bin-driven spoil. The 46-test suite and 21-check live gate pass. Player-authored excavation plans are the next gameplay step; terrain LOD/shadow edges and wider material variation remain open.
+
 The historical audit below remains for provenance; its unchecked entries are not an authoritative statement of current implementation.
 
 

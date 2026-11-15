@@ -66,6 +66,14 @@ FEditOp FEditOp::Fill(const FVector3d& Center, double Radius)
 	return Op;
 }
 
+FEditOp FEditOp::CarveBox(const FVector3d& Center, const FVector3d& Up, const FVector3d& Axis,
+	double HalfLength, double HalfWidth, double HalfHeight)
+{
+	FEditOp Op = Flatten(Center, Up, Axis, HalfLength, HalfWidth, HalfHeight);
+	Op.Kind = EEditKind::CarveBox;
+	return Op;
+}
+
 double FEditOp::Weight(const FVector3d& P) const
 {
 	const FVector3d Q = P - Center;
@@ -109,6 +117,15 @@ double FEditOp::Apply(double D, const FVector3d& P) const
 		const double B = FVector3d::Dist(P, Center) - Radius;
 		return B > CsgBand ? D : FMath::Max(D, -B);
 	}
+	case EEditKind::CarveBox:
+	{
+		const FVector3d Q = P - Center;
+		const FVector3d E(FMath::Abs(Q.Dot(Axis)) - HalfLength, FMath::Abs(Q.Dot(Normal.Cross(Axis))) - HalfWidth,
+			FMath::Abs(Q.Dot(Normal)) - HalfHeight);
+		const double B = FVector3d(FMath::Max(E.X,0.),FMath::Max(E.Y,0.),FMath::Max(E.Z,0.)).Length() +
+			FMath::Min(FMath::Max3(E.X,E.Y,E.Z),0.);
+		return B > CsgBand ? D : FMath::Max(D, -B);
+	}
 	case EEditKind::Fill:
 	{
 		const double B = FVector3d::Dist(P, Center) - Radius;
@@ -124,11 +141,12 @@ FBox3d FEditOp::Bounds() const
 	{
 	case EEditKind::Sculpt:
 		return FBox3d(Center, Center).ExpandBy(FMath::Sqrt(Radius * Radius + Support * Support));
+	case EEditKind::CarveBox:
 	case EEditKind::Flatten:
 	{
 		const FVector3d Side = Normal.Cross(Axis);
 		const FVector3d Extent = (Axis * HalfLength).GetAbs() + (Side * HalfWidth).GetAbs() + (Normal * HalfHeight).GetAbs();
-		return FBox3d(Center - Extent, Center + Extent);
+		return FBox3d(Center - Extent, Center + Extent).ExpandBy(Kind == EEditKind::CarveBox ? CsgBand : 0.);
 	}
 	default:
 		return FBox3d(Center, Center).ExpandBy(Radius + CsgBand);

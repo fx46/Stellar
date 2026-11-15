@@ -30,7 +30,11 @@ void APlanetTerrainActor::Initialize()
 	Grouping.Levels = FMath::Clamp(Grouping.Levels, 1, 4);
 	if (TerrainMaterial == nullptr)
 	{
-		TerrainMaterial = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Visual/Materials/M_TerrainHQ.M_TerrainHQ"));
+		if (!FParse::Param(FCommandLine::Get(), TEXT("noquarrydress")) && !FParse::Param(FCommandLine::Get(), TEXT("nofrontier")) &&
+			!FParse::Param(FCommandLine::Get(), TEXT("notestsite")))
+			TerrainMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Visual/Materials/M_TerrainQuarry.M_TerrainQuarry"));
+		if (TerrainMaterial == nullptr)
+			TerrainMaterial = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Visual/Materials/M_TerrainHQ.M_TerrainHQ"));
   if (!TerrainMaterial) TerrainMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Terrain.M_Terrain"));
 		if (TerrainMaterial == nullptr)
 			TerrainMaterial = LoadObject<UMaterialInterface>(nullptr, TEXT("/Engine/EngineDebugMaterials/VertexColorMaterial.VertexColorMaterial"));

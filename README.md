@@ -52,7 +52,7 @@ changing it (`STELLAR_AUDIO_ONLY=SW_Wind,...` limits it to some of the sounds).
 & "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "$PWD\Stellar.uproject" -run=pythonscript -script="$PWD\Scripts\build_audio.py" -unattended -nosplash -nullrhi
 ```
 
-The [HUD readability pass](Docs/HUD_READABILITY_PASS.md) records the walking/planning interface and compact-layout checks.
+The [HUD readability pass](Docs/HUD_READABILITY_PASS.md) records the walking/planning interface and compact-layout checks. The [quarry environment pass](Docs/QUARRY_ENVIRONMENT_PASS.md) records the terrain, contact, spoil and before/after comparisons.
 
 ## Controls
 

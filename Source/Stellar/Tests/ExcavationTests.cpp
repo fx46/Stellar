@@ -4,6 +4,8 @@
 #include "Serialization/BufferArchive.h"
 #include "Serialization/MemoryReader.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/Texture2D.h"
+#include "Materials/MaterialInterface.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 namespace
@@ -112,6 +114,41 @@ bool FExcavationAssets::RunTest(const FString &)
 			TestTrue(TEXT("industrial kit uses metre-sized assets"), M->GetBoundingBox().GetSize().GetMax() < 150);
 		}
 #endif
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FQuarryAssets, "Stellar.Quarry.Assets", ExcavationFlags)
+bool FQuarryAssets::RunTest(const FString&)
+{
+	for (int32 I = 0; I < 3; ++I)
+	{
+		const FString P = FString::Printf(TEXT("/Game/Visual/Meshes/SM_Quarry_Fragment%d.SM_Quarry_Fragment%d"),I,I);
+		const auto* M = LoadObject<UStaticMesh>(nullptr,*P);
+		TestNotNull(*P,M);
+#if WITH_EDITOR
+		if (M)
+		{
+			TestTrue(TEXT("fragment is Nanite enabled"), M->GetNaniteSettings().bEnabled);
+			TestTrue(TEXT("fragment uses metre reference dimensions"), M->GetBoundingBox().GetSize().GetMax() < 110);
+		}
+#endif
+	}
+	for (const TCHAR* Name : {TEXT("M_TerrainQuarry"),TEXT("M_QuarryRock")})
+		TestNotNull(Name,LoadObject<UMaterialInterface>(nullptr,*FString::Printf(TEXT("/Game/Visual/Materials/%s.%s"),Name,Name)));
+	for (const TCHAR* Name : {TEXT("T_QuarryRock"),TEXT("T_QuarryRock_N")})
+	{
+		const auto* Texture = LoadObject<UTexture2D>(nullptr,*FString::Printf(TEXT("/Game/Visual/Textures/%s.%s"),Name,Name));
+		TestNotNull(Name,Texture);
+		if (Texture)
+		{
+#if WITH_EDITORONLY_DATA
+			// NullRHI has no resident texture resource; validate the imported source instead.
+			TestEqual(TEXT("detail source is 512 square"),Texture->Source.GetSizeX(),int64(512));
+			TestEqual(TEXT("detail source is 512 square"),Texture->Source.GetSizeY(),int64(512));
+#endif
+			TestFalse(TEXT("normal/mask data is linear"),Texture->SRGB);
+		}
 	}
 	return true;
 }

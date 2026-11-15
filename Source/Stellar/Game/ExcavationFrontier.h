@@ -12,6 +12,7 @@ class UAudioComponent;
 class UInstancedStaticMeshComponent;
 class UPointLightComponent;
 class UStaticMesh;
+class AQuarryDressing;
 struct FTestSitePlan;
 
 /** One working quarry: cut -> local loading bins -> road hauler -> existing refinery. */
@@ -40,10 +41,12 @@ class STELLAR_API AExcavationFrontier : public AActor
 	double Distance(const FVector3d &P, double Limit) const;
 	bool Trace(const FVector3d &From, const FVector3d &Dir, double Reach, FVector3d &Hit) const;
 	int32 NumBatches() const;
+	AQuarryDressing* GetDressing() const { return Dressing; }
 	virtual void Tick(float DeltaSeconds) override;
 
   private:
 	void AuthorSite();
+	void ChipQuarryFaces();
 	void BuildVisuals();
 	void Simulate(double Dt);
 	void Animate(double Dt);
@@ -54,6 +57,7 @@ class STELLAR_API AExcavationFrontier : public AActor
 	void SolidBox(FKit &K, UMaterialInterface *M, const FVector &Center, const FVector &Size);
 	UPROPERTY() TObjectPtr<AStellarWorld> Planet;
 	UPROPERTY() TObjectPtr<APlanetTerrainActor> Terrain;
+	UPROPERTY() TObjectPtr<AQuarryDressing> Dressing;
 	UPROPERTY() TObjectPtr<USceneComponent> Root;
 	UPROPERTY() TObjectPtr<USceneComponent> Cutter;
 	UPROPERTY() TObjectPtr<USceneComponent> HeadSlide;

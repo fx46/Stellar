@@ -215,8 +215,8 @@ def rt_switch(m,full,cheap,out=""):
     return e
 
 
-def terrain(stone,stone_n,sand,sand_n,instanced=False):
-    m=material("M_Rock" if instanced else "M_TerrainHQ")
+def terrain(stone,stone_n,sand,sand_n,instanced=False,name=None):
+    m=material(name or ("M_Rock" if instanced else "M_TerrainHQ"))
     m.set_editor_property("tangent_space_normal",False)
     m.set_editor_property("used_with_instanced_static_meshes",True)
     position=expr(m,unreal.MaterialExpressionLocalPosition)

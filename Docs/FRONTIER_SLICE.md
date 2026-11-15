@@ -32,6 +32,8 @@ The drill reserves space for a complete cut before submitting a worker transacti
 
 The [HUD readability follow-up](HUD_READABILITY_PASS.md) gives walking and planning instruments separate panels, paged item readouts, bounded fleet presentation and cached layout/readout work. It includes normal-HUD captures at three viewport sizes.
 
+The [quarry environment follow-up](QUARRY_ENVIRONMENT_PASS.md) adds real cut benches, chipped faces, edited-ground-aware scree, gravel shoulders, dedicated rock detail and inventory-driven spoil presentation. Its validation extends the live gate to 21 checks.
+
 ## Optimization and resource limits
 
 The verified scene uses **34 instanced mesh batches** for the detailed frontier, within its 60-batch gate. Its four haulers use **44 components: 11 each**, compared with 18 each in the prior visual builder (39% fewer). Those counts are structural improvements, not an FPS claim.

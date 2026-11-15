@@ -11,7 +11,7 @@ The Unreal implementation is now ahead of the historical Godot descriptions belo
 
 This brings a narrow portion of milestone 3 and the representative art kit from milestone 5 forward. Technical tests, the playable delivery gate and visual comparisons remain separate evidence. A passing test count is not an assertion that the entire moodboard has been achieved.
 
-Immediate follow-up should develop this same site and machine vocabulary against the saved references. Validate silhouettes, access, activity and landscape depth together before expanding the catalogue. Preserve the existing planet/terrain/logistics foundation. Full socket assembly, surveyed general-purpose excavation, programmable fleets, mobile factories and space logistics remain later milestones.
+The [quarry environment follow-up](QUARRY_ENVIRONMENT_PASS.md) develops this same site with editable benches/chips, ground contact, rock detail and spoil presentation. Continue judging silhouettes, access, activity and landscape depth together against the saved references. The next gameplay deliverable is player-authored excavation plans on this foundation. Full socket assembly, deeper programmable fleets, mobile factories and space logistics remain later milestones.
 
 
 Date: 2026-10-31, revised 2026-11-01 against the "gam" Milanote moodboard, and on

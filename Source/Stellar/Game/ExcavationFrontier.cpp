@@ -3,6 +3,7 @@
 #include "Game/TestSite.h"
 #include "Game/Structures.h"
 #include "Game/Factory.h"
+#include "Game/QuarryDressing.h"
 #include "Game/Plumes.h"
 #include "Game/Ambience.h"
 #include "Terrain/PlanetTerrainActor.h"
@@ -57,6 +58,11 @@ void AExcavationFrontier::Setup(AStellarWorld *World)
 					   FCString::Strifind(Cmd, TEXT("-shots=")));
 	AuthorSite();
 	BuildVisuals();
+	if (!FParse::Param(FCommandLine::Get(), TEXT("noquarrydress")))
+	{
+		Dressing = GetWorld()->SpawnActor<AQuarryDressing>();
+		Dressing->Setup(World, this);
+	}
 	UE_LOG(LogStellar, Display, TEXT("Excavation frontier: %d instance batches, ore depot #%u, spoil depot #%u"), NumBatches(),
 		   State.OreDepot, State.SpoilDepot);
 }
@@ -92,6 +98,7 @@ void AExcavationFrontier::AuthorSite()
 	Road(S.At(-12, EndY, 0), S.At(-12, 8, 0));
 	Road(S.At(-12, 8, 0), S.At(-8, 8, 0));
 	Terrain->ApplyNow(Ops);
+	if (!FParse::Param(FCommandLine::Get(), TEXT("noquarrydress"))) ChipQuarryFaces();
 	TArray<FDeposit> Deposits = S.Deposits;
 	FDeposit Iron;
 	Iron.Center = At(31, 0, 5);
@@ -124,6 +131,47 @@ void AExcavationFrontier::AuthorSite()
 		St->PlaceHauler(State.OreDepot, Ore->Id);
 	if (const FStructure *Spoil = St->GetSet().At(S.FarDepot))
 		St->PlaceHauler(State.SpoilDepot, Spoil->Id);
+}
+
+void AExcavationFrontier::ChipQuarryFaces()
+{
+	// Positive-only sculpting removes weathered face pockets without filling the working floor.
+	// Keep the live cutter volume and the older cavern/ramp openings intact.
+	TArray<FEditOp> Chips;
+	FRandomStream Rng(31819);
+	TArray<FEditOp> Benches;
+	for (double Side : {-1.,1.})
+		for (double X : {-16.,17.})
+		{
+			if (Side < 0 && X < 0) continue; // retain the walking-height observation spur
+			const double Edge = Side > 0 ? 22. : 20.;
+			const double Floor = 3.6 + Rng.FRandRange(-.4f,.7f);
+			Benches.Add(FEditOp::CarveBox(At(X,Side*(Edge+1.5),20),Up,Forward,5.8,3.8,20-Floor));
+			Benches.Add(FEditOp::CarveBox(At(X+.7,Side*(Edge+4.3),23),Up,Forward,5.3,4.4,23-8.8));
+		}
+	for (double Y : {-15.5,15.5})
+	{
+		Benches.Add(FEditOp::CarveBox(At(28,Y,20),Up,Forward,4.8,5.2,16.2));
+		Benches.Add(FEditOp::CarveBox(At(31,Y+.5,23),Up,Forward,5.3,4.8,14.1));
+	}
+	Terrain->ApplyNow(Benches);
+	for (double Side : {-1., 1.})
+		for (double X : {-17., -9., 17.})
+			for (double Z : {3., 7., 11.})
+			{
+				if (Side < 0 && X < -12) continue;
+				FVector3d Hit;
+				if (Terrain->GetTerrain().Trace(At(X,0,Z), Right*Side, 32, Terrain->GetEdits(), Hit))
+					Chips.Add(FEditOp::Sculpt(Hit, Right*Side, Rng.FRandRange(2.5f,3.8f), Rng.FRandRange(1.8f,3.4f)));
+			}
+	for (double Y : {-17., -11., 11., 17.})
+		for (double Z : {3., 7., 11.})
+		{
+			FVector3d Hit;
+			if (Terrain->GetTerrain().Trace(At(0,Y,Z), Forward, 33, Terrain->GetEdits(), Hit))
+				Chips.Add(FEditOp::Sculpt(Hit, Forward, Rng.FRandRange(2.3f,3.5f), Rng.FRandRange(.8f,1.8f)));
+		}
+	Terrain->ApplyNow(Chips);
 }
 
 FKit::FMeshes AExcavationFrontier::LoadMeshes()
@@ -267,6 +315,18 @@ void AExcavationFrontier::BuildVisuals()
 	Light(FVector(-7, 7, 7), FLinearColor(1, .65f, .32f), 2200, 16);
 	Light(FVector(-8, -7, 5.2), FLinearColor(.8f, .86f, 1.f), 1600, 12);
 	Light(FVector(4, -7, 5.2), FLinearColor(.8f, .86f, 1.f), 1600, 12);
+	if (!FParse::Param(FCommandLine::Get(), TEXT("noquarrydress")))
+	{
+		// Maintained floodlights belong to the gallery and loading bay, with ordinary-size posts.
+		for (const FVector Base : {FVector(18,11,3),FVector(-17,-14,0)})
+		{
+			const FVector Top = Base + FVector(0,0,3.5);
+			K.BeamBetween(P.SteelDark,Base,Top,.12);
+			K.Box(P.ConcreteDark,Base,FVector(.45,.45,.16));
+			K.PipeBetween(P.Rubber,Base+FVector(.08,0,.1),Top+FVector(.08,0,0),.018);
+			Light(Top,FLinearColor(.67f,.78f,.8f),Base.Z>1 ? 2600 : 3200,18);
+		}
+	}
 	// Work lamps/supports in the original cavern establish a second, cooler industrial space.
 	const FTestSitePlan &Site = Planet->GetTestSite();
 	const FVector3d Cav = Site.Chamber - Origin;
@@ -338,6 +398,7 @@ void AExcavationFrontier::Restore(const FExcavationState &InState)
 		Deposits.Add(D);
 	}
 	Terrain->MutableTerrain().Field.SetDeposits(Deposits);
+	if (Dressing) Dressing->InvalidateGround();
 }
 
 FString AExcavationFrontier::Status() const

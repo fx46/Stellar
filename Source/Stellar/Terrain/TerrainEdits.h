@@ -17,6 +17,8 @@ enum class EEditKind : uint8
 	Carve,
 	/** Add a sphere of rock (CSG). */
 	Fill,
+	/** Remove an oriented box. Used for cut benches; never fills existing air. */
+	CarveBox,
 };
 
 /**
@@ -49,6 +51,8 @@ struct STELLAR_API FEditOp
 		double HalfHeight, double Slope = 0, double Blend = 2);
 	static FEditOp Carve(const FVector3d& Center, double Radius);
 	static FEditOp Fill(const FVector3d& Center, double Radius);
+	static FEditOp CarveBox(const FVector3d& Center, const FVector3d& Up, const FVector3d& Axis,
+		double HalfLength, double HalfWidth, double HalfHeight);
 
 	/** The brush's weight at P, in [0, 1] (sculpt). */
 	double Weight(const FVector3d& P) const;

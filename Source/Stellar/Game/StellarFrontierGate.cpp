@@ -2,6 +2,7 @@
 #include "Engine/World.h"
 #include "Game/StellarWorld.h"
 #include "Game/ExcavationFrontier.h"
+#include "Game/QuarryDressing.h"
 #include "Game/Structures.h"
 #include "Game/Factory.h"
 #include "Player/AstronautPawn.h"
@@ -76,7 +77,25 @@ void AStellarAutomation::BuildFrontierGate()
 	}
 	if (!Only.IsEmpty())
 	{
-		if (Only == TEXT("overview"))
+		if (Only == TEXT("compare"))
+		{
+			View(TEXT("01_daylight"), [P,F,W]() { W->SetSun(36,300); P->DirectFreeCam(F->At(-14,-17,2),F->At(7,0,6)); });
+			View(TEXT("08_rock_contact"), [P,F,W]() { W->SetSun(36,300); P->DirectFreeCam(F->At(17,10,4.75),F->At(31,13,6)); });
+		}
+		else if (Only == TEXT("stockpile"))
+		{
+			Steps.Add(Do([F,St]() { F->SetEnabled(true); St->SetSimulationSpeed(6); }));
+			Steps.Add([this,F](double) { return F->GetState().Advance>=1.75 || StepTime>30; });
+			Steps.Add(Do([F,St]() { F->SetEnabled(false); St->SetSimulationSpeed(0); }));
+			View(TEXT("09_spoil_storage"), [this,P,F,W,T]()
+			{
+				W->SetSun(36,300); P->DirectFreeCam(F->At(-21.5,-17,2),F->At(-18,-15,1));
+				Check(T->Density(P->EyePosition())>.1,TEXT("spoil inspection camera is in open air"));
+			});
+		}
+		else if (Only == TEXT("contact"))
+			View(TEXT("08_rock_contact"), [P,F,W]() { W->SetSun(36,300); P->DirectFreeCam(F->At(17,10,4.75),F->At(31,13,6)); });
+		else if (Only == TEXT("overview"))
 			View(TEXT("00_overview"),
 				 [P, F, W]()
 				 {
@@ -217,6 +236,38 @@ void AStellarAutomation::BuildFrontierGate()
 			Check(Same, TEXT("cut progress and every buffered freight item restore exactly"));
 			F->SetEnabled(false);
 		}));
+	Steps.Add(Do([this,F,St,T]()
+	{
+		if (auto* D = F->GetDressing())
+		{
+			St->SetSimulationSpeed(0);
+			D->RefreshPresentation();
+			Check(D->NumBatches() <= 9 && D->NumFragments() <= 600, TEXT("quarry dressing stays within 9 batches / 600 ground fragments"));
+			const int32 Visible = D->VisibleFragments();
+			Check(Visible > 100, TEXT("edited quarry ground has visible, grounded dressing"));
+			const auto Before = T->GetEditsSnapshot();
+			const FEditOp Remove = FEditOp::Carve(D->SampleAnchor(), 1.2);
+			T->ApplyNow(MakeArrayView(&Remove,1));
+			D->RefreshPresentation();
+			Check(D->VisibleFragments() < Visible, TEXT("digging beneath quarry fragments hides unsupported dressing"));
+			T->SetEdits(Before);
+			D->RefreshPresentation();
+			Check(D->VisibleFragments() == Visible, TEXT("restoring terrain restores the derived dressing exactly"));
+			if (auto* Bin = St->GetFactory().Find(F->GetState().SpoilDepot))
+			{
+				const FInventory Original = Bin->Input;
+				Bin->Input = FInventory(FFactory::DepotCapacity);
+				D->RefreshPresentation();
+				Check(D->DisplayedSpoilUnits() == 0 && !D->IsStockpileVisible(), TEXT("empty spoil storage has no visible stockpile"));
+				Bin->Input.Add(EItemType::Stone,12);
+				D->RefreshPresentation();
+				Check(D->DisplayedSpoilUnits() == 12 && D->IsStockpileVisible(), TEXT("stockpile presentation follows real bin inventory"));
+				Bin->Input = Original;
+				D->RefreshPresentation();
+			}
+			St->SetSimulationSpeed(1);
+		}
+	}));
 	View(TEXT("02_golden_hour"),
 		 [P, F, W]()
 		 {
@@ -253,6 +304,12 @@ void AStellarAutomation::BuildFrontierGate()
 					 break;
 				 }
 		 });
+	View(TEXT("08_rock_contact"), [P,F,W]() { W->SetSun(36,300); P->DirectFreeCam(F->At(17,10,4.75),F->At(31,13,6)); });
+	View(TEXT("09_spoil_storage"), [this,P,F,W,T]()
+	{
+		W->SetSun(36,300); P->DirectFreeCam(F->At(-21.5,-17,2),F->At(-18,-15,1));
+		Check(T->Density(P->EyePosition())>.1,TEXT("spoil inspection camera is in open air"));
+	});
 	Steps.Add(Do([St]() { St->SetSimulationSpeed(1); }));
 	Steps.Add(Do(
 		[this]()
