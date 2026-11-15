@@ -24,7 +24,9 @@ Both Editor and standalone Game Development targets build. **46/46 automation te
 
 **21/21 live checks pass**, including actual drilling, hauling, smelting, conservation of **436/436 material units**, exact save restoration, edit-aware dressing, empty/filled spoil display, component budgets and an open-air spoil-inspection camera. [Live gate](quarry/gate_report.md). The verification script now rejects failed/incomplete automation logs even when Unreal exits with code zero.
 
-An isolated performance comparison remains pending: the GPU read **98% busy before Unreal launched** and remained saturated after the comparison process closed. Two alternating pairs were completed before the contended run was stopped. The [baseline](quarry/contended_baseline.md) and [quarry](quarry/contended_quarry.md) diagnostics are retained, but cannot establish the added cost. Structural limits and live correctness checks passed; no clean FPS gain or regression is claimed.
+A clean follow-up on **2026-11-15** completed three alternating pairs on the RTX 5080 / Ryzen 7 9800X3D, with GPU utilization at **0–1% before every measured launch**. The added environment increased median GPU time by **0.077 ms in daylight** and **0.119 ms at the gallery contact view**. Quarry frame p50/p95 was **4.343/5.035 ms** in daylight and **4.067/4.745 ms** at contact. Values are medians of three per-run percentiles; wall-time variation is visible in [the full comparison and stability table](quarry/performance.md). This measures the complete environment addition at two settled, paused cameras.
+
+The earlier [baseline](quarry/contended_baseline.md), [quarry](quarry/contended_quarry.md) and nine-view timings remain historical diagnostics from an externally saturated GPU session. The clean paired comparison supersedes them for assessing this pass’s added cost.
 
 ## Rendered comparisons
 
