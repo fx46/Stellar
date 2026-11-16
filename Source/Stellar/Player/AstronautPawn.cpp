@@ -110,7 +110,7 @@ void AAstronautPawn::DropToGround()
 	const FVector3d From = Up * (WorldDensity(State.Position) < 0 ? Top : Above);
 	bool bHit = T.Trace(From, -Up, From.Length() - (R + FPlanetField::MinHeight - 10), Terrain->GetEdits(), Hit);
 	FVector3d StructureHit;
-	if (Planet->GetStructures()->GetSet().Trace(From, -Up, bHit ? FVector3d::Dist(From, Hit) : 20000.0, StructureHit))
+	if (Planet->GetStructures()->TraceBuilt(From, -Up, bHit ? FVector3d::Dist(From, Hit) : 20000.0, StructureHit))
 	{
 		Hit = StructureHit;
 		bHit = true;
@@ -337,7 +337,7 @@ void AAstronautPawn::UpdateTools(const FPlayerKeys &Keys, double Dt)
 	if (Mode == EViewMode::Planning || bBuilding)
 	{
 		FVector3d StructureHit;
-		if (Planet->GetStructures()->GetSet().Trace(From, Dir, bHit ? FVector3d::Dist(From, Hit) : Range, StructureHit))
+		if (Planet->GetStructures()->TraceBuilt(From, Dir, bHit ? FVector3d::Dist(From, Hit) : Range, StructureHit))
 		{
 			Hit = StructureHit;
 			bHit = true;
@@ -533,7 +533,7 @@ void AAstronautPawn::ApplyLoaded(FWorldSaveData &D)
 
 double AAstronautPawn::WorldDensity(const FVector3d &P) const
 {
-	const double D = Planet->GetStructures()->GetSet().Distance(P, Terrain->Density(P));
+	const double D = Planet->GetStructures()->GetRoads().FloorDistance(P,Planet->GetStructures()->GetSet().Distance(P,Terrain->Density(P)));
 	return Planet->GetFrontier() ? Planet->GetFrontier()->Distance(P, D) : D;
 }
 

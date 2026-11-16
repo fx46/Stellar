@@ -41,6 +41,7 @@ uint32 FRoadSet::Add(const FRoad& Road)
 	FRoad R = Road;
 	R.Id = NextId++;
 	Items.Add(R);
+	RebuildNavigation();
 	Revision = NextRevision();
 	return R.Id;
 }
@@ -49,18 +50,18 @@ bool FRoadSet::Remove(uint32 Id)
 {
 	const bool bRemoved = Items.RemoveAll([Id](const FRoad& R) { return R.Id == Id; }) > 0;
 	if (bRemoved)
-		Revision = NextRevision();
+	{RebuildNavigation();Revision = NextRevision();}
 	return bRemoved;
 }
 
 const FRoad* FRoadSet::Find(uint32 Id) const
 {
-	return Items.FindByPredicate([Id](const FRoad& R) { return R.Id == Id; });
+	return All().FindByPredicate([Id](const FRoad& R) { return R.Id == Id; });
 }
 
 const FRoad* FRoadSet::At(const FVector3d& P, double Margin) const
 {
-	for (const FRoad& R : Items)
+	for (const FRoad& R : All())
 	{
 		const FVector3d D = R.End - R.Start;
 		const double L2 = D.SizeSquared();
@@ -82,9 +83,10 @@ bool FRoadSet::NearestEnd(const FVector3d& P, double Radius, FVector3d& OutEnd, 
 {
 	double Best = Radius;
 	bool bFound = false;
-	for (const FRoad& R : Items)
+	for (const FRoad& R : All())
 		for (const FVector3d& E : {R.Start, R.End})
 		{
+			if(R.bFloorLink && E.Equals(R.Start,.001))continue;
 			const double D = FVector3d::Dist(E, P);
 			if (D <= Best)
 			{
@@ -100,7 +102,7 @@ bool FRoadSet::NearestEnd(const FVector3d& P, double Radius, FVector3d& OutEnd, 
 
 void FRoadSet::Serialize(FArchive& Ar)
 {
-	int32 Version = 1;
+	int32 Version = 2;
 	Ar << Version << NextId;
 	if (Ar.IsLoading())
 		Revision = NextRevision();
@@ -109,7 +111,7 @@ void FRoadSet::Serialize(FArchive& Ar)
 	if (Ar.IsLoading())
 	{
 		// A road is 4 + 4 + 2 * 24 + 8 + 1 + 1 = 66 bytes.
-		if (Ar.IsError() || Version != 1 || NextId == 0 || Num < 0 || Num > 100000 || int64(Num) * 66 > Ar.TotalSize() - Ar.Tell())
+		if (Ar.IsError() || (Version != 1 && Version != 2) || NextId == 0 || NextId >= 0x80000000u || Num < 0 || Num > 100000 || int64(Num) * 66 > Ar.TotalSize() - Ar.Tell())
 		{
 			Ar.SetError();
 			return;
@@ -134,6 +136,119 @@ void FRoadSet::Serialize(FArchive& Ar)
 			Ids.Add(R.Id);
 		}
 	}
+	if(Version>=2)
+	{
+		int32 Count=Floors.Num();Ar<<NextFloorId<<Count;
+		if(Ar.IsLoading())
+		{
+			if(Ar.IsError()||NextFloorId==0||NextFloorId>=0x10000000u||Count<0||Count>4096||int64(Count)*64>Ar.TotalSize()-Ar.Tell()){Ar.SetError();return;}
+			Floors.Reset();
+		}
+		TSet<uint32> FloorIds;
+		for(int32 I=0;I<Count;++I)
+		{
+			FFoundationFloor F;if(Ar.IsSaving())F=Floors[I];
+			Ar<<F.Id<<F.BodyId<<F.Center<<F.Forward<<F.CellsX<<F.CellsY;
+			if(Ar.IsLoading())
+			{
+				FString Why;if(Ar.IsError()||F.Id==0||F.Id>=NextFloorId||FloorIds.Contains(F.Id)||!CanAddFloor(F,Why)){Ar.SetError();return;}
+				Floors.Add(F);FloorIds.Add(F.Id);
+			}
+		}
+	}
+	else if(Ar.IsLoading()){Floors.Reset();NextFloorId=1;}
+	if(Ar.IsLoading())RebuildNavigation();
+
+}
+
+// ---- rectangular floors ----
+
+bool FFoundationFloor::IsValid() const
+{
+	return BodyId==0&&!Center.ContainsNaN()&&!Forward.ContainsNaN()&&Center.Length()>1&&Center.Length()<1e12&&
+		FMath::Abs(Forward.Length()-1)<.001&&FMath::Abs(Forward.Dot(Up()))<.001&&CellsX>=3&&CellsX<=8&&CellsY>=3&&CellsY<=8;
+}
+
+bool FFoundationFloor::OverlapsSpan(const FRoad& R) const
+{
+	const double ZA=Local(R.Start).Z,ZB=Local(R.End).Z;
+	if(FMath::Min(ZA,ZB)>3||FMath::Max(ZA,ZB)<-3)return false;
+	const auto Half=(R.End-R.Start)*.5,Across=R.Right()*(R.Width*.5),D=(R.Start+R.End)*.5-Center;
+	for(const auto& Axis:{X(),Y(),R.Axis(),R.Right()})
+	{
+		const double A=HalfX()*FMath::Abs(X().Dot(Axis))+HalfY()*FMath::Abs(Y().Dot(Axis));
+		const double B=FMath::Abs(Half.Dot(Axis))+FMath::Abs(Across.Dot(Axis));
+		if(FMath::Abs(D.Dot(Axis))>=A+B-.05)return false;
+	}
+	return true;
+}
+
+bool FRoadSet::CanAddFloor(const FFoundationFloor& F,FString& Why) const
+{
+	if(!F.IsValid()){Why=TEXT("floor dimensions must be 3-8 panels in each direction");return false;}
+	for(const auto& Other:Floors)
+	{
+		const auto D=F.Local(Other.Center);const double HX=F.HalfX()+Other.HalfX(),HY=F.HalfY()+Other.HalfY();
+		if(FMath::Abs(D.X)>HX+.1||FMath::Abs(D.Y)>HY+.1)continue;
+		if(FMath::Abs(D.X)<HX-.05&&FMath::Abs(D.Y)<HY-.05){Why=TEXT("floor overlaps an existing area");return false;}
+		if(FMath::Abs(D.Z)>.15||F.X().Dot(Other.X())<.9999){Why=TEXT("floor edges need the same height and alignment; use a ramp for different levels");return false;}
+		const bool XJoin=FMath::Abs(FMath::Abs(D.X)-HX)<.1&&FMath::Abs(D.Y)<.05;
+		const bool YJoin=FMath::Abs(FMath::Abs(D.Y)-HY)<.1&&FMath::Abs(D.X)<.05;
+		if(!XJoin&&!YJoin){Why=TEXT("align the centres of adjoining floor edges, or leave room for a connecting span");return false;}
+	}
+	return true;
+}
+
+void FRoadSet::RebuildNavigation()
+{
+	Combined=Items;
+	for(const auto& F:Floors)
+		for(int32 Port=0;Port<4;++Port)
+		{
+			FRoad R;R.Id=0x80000000u|(F.Id*4+Port);R.BodyId=F.BodyId;R.Start=F.Center;
+			R.End=F.Center+(Port<2?F.X()*F.HalfX()*(Port==0?-1:1):F.Y()*F.HalfY()*(Port==2?-1:1));
+			R.bFloorLink=true;Combined.Add(R);
+		}
+}
+uint32 FRoadSet::AddFloor(const FFoundationFloor& Floor)
+{
+	FString Why;if(!CanAddFloor(Floor,Why)||NextFloorId>=0x10000000u)return 0;
+	FFoundationFloor F=Floor;F.Id=NextFloorId++;Floors.Add(F);RebuildNavigation();Revision=NextRevision();return F.Id;
+}
+bool FRoadSet::RemoveFloor(uint32 Id)
+{
+	if(!Floors.RemoveAll([Id](const auto& F){return F.Id==Id;}))return false;
+	RebuildNavigation();Revision=NextRevision();return true;
+}
+const FFoundationFloor* FRoadSet::FloorAt(const FVector3d& P,double Margin) const
+{
+	return Floors.FindByPredicate([&](const auto& F){return F.Contains(P,Margin);});
+}
+double FRoadSet::FloorDistance(const FVector3d& P,double Limit) const
+{
+	for(const auto& F:Floors)
+	{
+		const auto L=F.Local(P);const FVector3d Q=FVector3d(L.X,L.Y,L.Z+.1).GetAbs()-FVector3d(F.HalfX(),F.HalfY(),.15);
+		const FVector3d Outside(FMath::Max(0.,Q.X),FMath::Max(0.,Q.Y),FMath::Max(0.,Q.Z));
+		Limit=FMath::Min(Limit,Outside.Length()+FMath::Min(0.,FMath::Max3(Q.X,Q.Y,Q.Z)));
+	}
+	return Limit;
+}
+bool FRoadSet::TraceFloors(const FVector3d& From,const FVector3d& Dir,double Reach,FVector3d& Hit) const
+{
+	bool Found=false;double Best=Reach;
+	for(const auto& F:Floors)
+	{
+		const auto O=F.Local(From);const FVector3d D(Dir.Dot(F.X()),Dir.Dot(F.Y()),Dir.Dot(F.Up()));
+		const FVector3d C(0,0,-.1),H(F.HalfX(),F.HalfY(),.15);double Lo=0,Hi=Best;bool Miss=false;
+		for(int32 A=0;A<3;++A)
+		{
+			if(FMath::Abs(D[A])<1e-12){if(FMath::Abs(O[A]-C[A])>H[A]){Miss=true;break;}}
+			else {double A0=(C[A]-H[A]-O[A])/D[A],A1=(C[A]+H[A]-O[A])/D[A];if(A0>A1)Swap(A0,A1);Lo=FMath::Max(Lo,A0);Hi=FMath::Min(Hi,A1);if(Lo>Hi){Miss=true;break;}}
+		}
+		if(!Miss){Best=Lo;Found=true;}
+	}
+	if(Found)Hit=From+Dir*Best;return Found;
 }
 
 // ---- rules ----
@@ -351,6 +466,8 @@ void FLaneGraph::Build(const FRoadSet& Roads)
 		NodeList[A].Ends++;
 		Sums[A] += R.Start;
 		NodeList[B].Ends++;
+		NodeList[A].bFloorOnly=NodeList[A].Ends==1?R.bFloorLink:(NodeList[A].bFloorOnly&&R.bFloorLink);
+		NodeList[B].bFloorOnly=NodeList[B].Ends==1?R.bFloorLink:(NodeList[B].bFloorOnly&&R.bFloorLink);
 		Sums[B] += R.End;
 	}
 	for (int32 I = 0; I < NodeList.Num(); I++)
@@ -383,7 +500,7 @@ void FLaneGraph::Build(const FRoadSet& Roads)
 				(Arms[I][1]-UpAtNode*Arms[I][1].Dot(UpAtNode)).GetSafeNormal())<-.999999)
 			{
 				const FRoad* First=Incident[I][0];const FRoad* Second=Incident[I][1];
-				if(First->Length()<=FoundationPanels::Pitch+.2&&Second->Length()<=FoundationPanels::Pitch+.2&&FMath::IsNearlyEqual(First->Width,Second->Width,.001)&&First->Lanes==Second->Lanes&&First->bOneWay==Second->bOneWay)
+				if((First->bFloorLink||Second->bFloorLink||(First->Length()<=FoundationPanels::Pitch+.2&&Second->Length()<=FoundationPanels::Pitch+.2))&&FMath::IsNearlyEqual(First->Width,Second->Width,.001)&&First->Lanes==Second->Lanes&&First->bOneWay==Second->bOneWay)
 					N.Radius=0.; // Equal straight panels form a continuous lane, not a series of short locks.
 			}
 			if (!N.IsJunction())
@@ -582,7 +699,8 @@ bool FLaneGraph::FindRoute(const FVector3d& From, const FVector3d& Heading, cons
 		}
 	}
 	// Leaving: from the end of a lane at an accessible node near To, or straight there.
-	double Total = FVector3d::Dist(From, To) <= Reach ? FVector3d::Dist(From, To) : Inf;
+	const bool CrossesFloor=Source.FloorAt(From)||Source.FloorAt(To)||Source.FloorAt((From+To)*.5);
+	double Total = !CrossesFloor && FVector3d::Dist(From, To) <= Reach ? FVector3d::Dist(From, To) : Inf;
 	int32 Last = INDEX_NONE;
 	for (int32 L = 0; L < N; L++)
 	{

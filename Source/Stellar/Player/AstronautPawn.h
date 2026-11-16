@@ -105,6 +105,7 @@ class STELLAR_API AAstronautPawn : public APawn
 	EStructureType GetBuildType() const { return Build->BuildType; }
 	/** Build mode is laying road segments (key 5) rather than placing structures. */
 	bool IsRoadMode() const { return Build->bRoadMode; }
+	bool IsFloorMode() const {return Build->bFloorMode;}
 	bool ShowNetworkOverlay() const { return Build->bNetworkOverlay; }
 	/** Build mode is assigning a hauler (key 6): pick where it loads, then where it unloads. */
 	bool IsHaulerMode() const { return Build->bHaulerMode; }

@@ -707,7 +707,7 @@ FPlacementCheck AStructuresActor::Check(EStructureType Type, const FVector3d& Po
 	const FPlanetTerrain& T = Terrain->GetTerrain();
 	const FTerrainEdits* Edits = Terrain->GetEdits();
 	auto Density = [&](const FVector3d& P)
-	{ return Type == EStructureType::FoundationPad ? T.Density(P, Edits) : Set.Distance(P, T.Density(P, Edits)); };
+	{ return Roads.FloorDistance(P,Type == EStructureType::FoundationPad ? T.Density(P, Edits) : Set.Distance(P, T.Density(P, Edits))); };
 	R.Up = Point.GetSafeNormal();
 	R.Forward = (Forward - R.Up * Forward.Dot(R.Up)).GetSafeNormal();
 	const FVector3d Side = R.Up.Cross(R.Forward);
@@ -729,7 +729,7 @@ FPlacementCheck AStructuresActor::Check(EStructureType Type, const FVector3d& Po
 			const FVector3d From = Column + R.Up * Rise;
 			bool bGround = T.Trace(From, -R.Up, Rise + 18.0, Edits, Hit);
 			FVector3d StructureHit;
-			if (Type != EStructureType::FoundationPad && Set.Trace(From, -R.Up, bGround ? FVector3d::Dist(From, Hit) : Rise + 18.0, StructureHit))
+			if (Type != EStructureType::FoundationPad && TraceBuilt(From, -R.Up, bGround ? FVector3d::Dist(From, Hit) : Rise + 18.0, StructureHit))
 			{
 				Hit = StructureHit;
 				bGround = true;
@@ -813,6 +813,7 @@ void AStructuresActor::Rebuild()
 		AddVisuals(S);
 	for (const FRoad& R : Roads.All())
 		AddRoadVisuals(R);
+	RefreshFloorVisuals();
 	Factory->Sync(Set);
 	Highlight(0);
 }
@@ -1124,6 +1125,8 @@ FRoadCheck AStructuresActor::CheckRoad(const FVector3d& StartPoint, const FVecto
 		C.Reason = TEXT("click where the road should end");
 		return C;
 	}
+	for(const auto& Floor:Roads.AllFloors())if(Floor.OverlapsSpan(R))
+	{FRoadCheck C;C.Road=R;C.Reason=TEXT("span overlaps a floor; connect at a teal edge port");return C;}
 	return Roads::Evaluate(R, GroundAt, Set);
 }
 
@@ -1281,6 +1284,7 @@ void AStructuresActor::AddInstances(const FTransform& Placement, const TArray<FB
 
 void AStructuresActor::AddRoadVisuals(const FRoad& Road)
 {
+	if(Road.bFloorLink)return;
 	TArray<FBoxSpec> Boxes;
 	DescribeRoad(Road, Boxes);
 	AddInstances(RoadFrame(Road), Boxes, RoadVisuals.FindOrAdd(Road.Id));
@@ -1309,7 +1313,7 @@ void AStructuresActor::UpdateJunctionVisuals()
 	for (int32 N = 0; N < Graph.Nodes().Num(); N++)
 	{
 		const FLaneNode& Node = Graph.Nodes()[N];
-		if (!Node.IsJunction())
+		if (!Node.IsJunction() || Node.bFloorOnly)
 			continue;
 		// A pad filling the corners between the arms (its top just under the road slabs'), and a
 		// small inset registration plate at each entering lane.

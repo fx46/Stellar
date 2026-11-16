@@ -1,5 +1,7 @@
 # Workshop robots and modular foundations — 2026-11-16
 
+Follow-up: [floor areas and the twenty-robot worksite](FLOOR_AREAS.md) add paid rectangular decks, full-area footing, more assembly/service detail and selected-program map labels. The measurements below describe this earlier body comparison.
+
 The small workshop now has a detailed reusable cargo-robot body, service sockets/cases, a supported assembly cradle and wheel, canopy bracing/cabling, and grounded depot skirts/awning feet. The new opening uses **five 6 m foundation spans**, including a branch socket. Players can extend panels on a shared grid and inspect a selected robot's route and held zones in planning.
 
 The moving-fleet follow-up also improves the measured overhead frame: at 500 robots on foundations, **20.09 → 6.79 ms** in the repeated same-binary body comparison. These are native 1600 × 900 presentation stress results, with simulation paused; the smaller live/engine-free junction checks separately exercise real delivery and traffic.

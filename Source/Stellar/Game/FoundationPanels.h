@@ -11,11 +11,11 @@ inline FVector3d Axis(const FVector3d& Up,const FVector3d& Forward)
 	if(X.IsNearlyZero())X=Up.Cross(FVector3d(0,1,0)).GetSafeNormal();
 	return X;
 }
-inline FVector3d Snap(const FVector3d& Point,const FVector3d& Origin,const FVector3d& Forward)
+inline FVector3d Snap(const FVector3d& Point,const FVector3d& Origin,const FVector3d& Forward,double Grid=Pitch)
 {
 	const auto X=Axis(Origin.GetSafeNormal(),Forward),Y=Origin.GetSafeNormal().Cross(X),D=Point-Origin;
-	return Point+X*(FMath::RoundToDouble(D.Dot(X)/Pitch)*Pitch-D.Dot(X))
-		+Y*(FMath::RoundToDouble(D.Dot(Y)/Pitch)*Pitch-D.Dot(Y));
+	return Point+X*(FMath::RoundToDouble(D.Dot(X)/Grid)*Grid-D.Dot(X))
+		+Y*(FMath::RoundToDouble(D.Dot(Y)/Grid)*Grid-D.Dot(Y));
 }
 inline FVector3d End(const FVector3d& Start,const FVector3d& Aim,const FVector3d& Forward)
 {

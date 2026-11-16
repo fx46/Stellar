@@ -352,7 +352,12 @@ void AStructuresActor::UpdateHaulerVisuals()
 			// otherwise on the ground under the hauler.
 			FVector3d Ground = H.Position;
 			FVector3d Along = H.Heading;
-			if (const FRoad *Road = Roads.At(H.Position, 0.5))
+			if(const auto* Floor=Roads.FloorAt(H.Position))
+			{
+				Ground=H.Position-Floor->Up()*Floor->Local(H.Position).Z+Floor->Up()*.05;
+				Along=H.Heading;
+			}
+			else if (const FRoad *Road = Roads.At(H.Position, 0.5))
 			{
 				const FVector3d D = Road->End - Road->Start;
 				const double T = FMath::Clamp((H.Position - Road->Start).Dot(D) / FMath::Max(D.SizeSquared(), 1e-6), 0.0, 1.0);

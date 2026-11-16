@@ -181,6 +181,14 @@ public:
 	 * or a pad edge, the heading to 15 degree steps and the length to 2 m. Fills the cost. */
 	FRoadCheck CheckRoad(const FVector3d& Start, const FVector3d& End, bool bSnap) const;
 	FVector3d SnapFoundationStart(const FVector3d& Point) const;
+	FVector3d SnapFloorCorner(const FVector3d& Point) const;
+	FFloorCheck CheckFloorArea(const FVector3d& Start,const FVector3d& Aim) const;
+	FFloorCheck CheckFloor(const FFoundationFloor& Floor) const;
+	uint32 PlaceFloorPaid(const FFloorCheck& Check,FInventory& Bag,bool Free,FString& Why);
+	bool RemoveFloorPaid(uint32 Id,FInventory& Bag,bool Free,FString& Why);
+	void ShowFloorPreview(const FFloorCheck& Check);
+	void HideFloorPreview();
+	bool TraceBuilt(const FVector3d& From,const FVector3d& Dir,double Reach,FVector3d& Hit) const;
 	FRoadCheck CheckFoundationPanel(const FVector3d& Start,const FVector3d& Aim) const;
 	/** Snap a road start: an existing road end within 4 m, else the middle of the nearest pad
 	 * edge within 6 m, else the point itself. */
@@ -262,6 +270,10 @@ private:
 	/** The world transform of a road's local frame (tilted with its grade). */
 	FTransform RoadFrame(const FRoad& Road) const;
 	void AddRoadVisuals(const FRoad& Road);
+	void RefreshFloorVisuals();
+	TArray<FBoxInstance> FloorVisuals;
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<USceneComponent>> FloorPreviews;
 	void RemoveRoadVisuals(uint32 Id);
 	/** Junction pads and stop lines (milestone 2), redrawn whenever the roads change. */
 	void UpdateJunctionVisuals();

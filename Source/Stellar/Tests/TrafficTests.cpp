@@ -593,4 +593,74 @@ bool FBusyRobotJunction::RunTest(const FString&)
 	return true;
 }
 
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFloorTraffic20,"Stellar.Traffic.FloorWorksite20",TrafficTestFlags)
+bool FFloorTraffic20::RunTest(const FString&)
+{
+	FTown T;FFoundationFloor Floor;Floor.Center=T.O;Floor.Forward=T.Fwd;Floor.CellsX=Floor.CellsY=8;
+	auto Prefix=Floor;Prefix.Center+=T.Fwd*120+T.Right*120;uint32 Extra=T.Roads.AddFloor(Prefix);
+	const auto Main=T.Roads.AddFloor(Floor);TArray<uint32> Stops,Ids;
+	const TArray<FVector3d> Arms={-T.Fwd,T.Fwd,-T.Right,T.Right};
+	for(const auto& D:Arms)for(int32 J=0;J<5;++J)
+	{
+		const auto P=T.O+D*33.5+T.Up.Cross(D)*(J-2)*10;
+		Stops.Add(T.Set.Add(EStructureType::Depot,P+T.Up*.7,T.Up,T.Fwd));
+	}
+	T.Factory.Sync(T.Set);
+	for(int32 I=0;I<20;++I)
+	{
+		T.Stock(Stops[I],EItemType::IronOre,80);const int32 Target=((I/5+1)%4)*5+I%5;
+		Ids.Add(T.Hauler(Stops[I],Stops[Target]));auto* H=T.Haulers.Find(Ids.Last());H->Program.Batch=8;H->Program.bWaitForBatch=true;
+		FVector3d End;T.Roads.NearestEnd(H->Position,20,End);H->Heading=(End-H->Position).GetSafeNormal();
+	}
+	int32 Contacts=0,Drift=0,Waits=0,SampleTick=0;
+	auto Sample=[&]()
+	{
+		++SampleTick;Drift+=T.Total(EItemType::IronOre)!=1600;const auto& All=T.Haulers.All();
+		for(int32 I=0;I<All.Num();++I)
+		{
+			Waits+=!All[I].WaitingFor.IsEmpty();
+			for(int32 J=I+1;J<All.Num();++J)if(Touch(All[I],All[J]))
+			{
+				++Contacts;if(Contacts<=6)UE_LOG(LogStellar,Display,TEXT("Floor touch %d: #%u (%.2f,%.2f) %s / #%u (%.2f,%.2f) %s"),SampleTick,
+					All[I].Id,(All[I].Position-T.O).Dot(T.Fwd),(All[I].Position-T.O).Dot(T.Right),*All[I].Blocked,
+					All[J].Id,(All[J].Position-T.O).Dot(T.Fwd),(All[J].Position-T.O).Dot(T.Right),*All[J].Blocked);
+			}
+		}
+	};
+	// All bays are clear of the slab initially. Test dismantling before dispatch, rather than
+	// parking in shared source/target bays and preventing other robots from finishing deliveries.
+	for(auto Id:Ids)T.Haulers.Find(Id)->Program.bRunning=false;
+	for(int32 I=0;I<3;++I){T.Step();Sample();}
+	for(auto Id:Ids)TestTrue(TEXT("programs initially park at their own source bays"),T.Haulers.Find(Id)->Task==EHaulerTask::Loading);
+	TestTrue(TEXT("the cleared floor can be removed"),T.Roads.RemoveFloor(Main));
+	for(auto Id:Ids)T.Haulers.Find(Id)->Program.bRunning=true;
+	for(int32 I=0;I<200;++I){T.Step();Sample();}
+	int32 Missing=0;for(auto Id:Ids)Missing+=T.Haulers.Find(Id)->Blocked.Contains(TEXT("no route"));
+	TestEqual(TEXT("all disconnected programs report no route"),Missing,20);
+	TestTrue(TEXT("rebuilding the floor reconnects the worksite"),T.Roads.AddFloor(Floor)>0);
+	T.Step();Sample(); // Plan with the prefix present, then remove it to exercise graph-index remapping.
+	for(int32 Tick=0;Tick<12000;++Tick)
+	{
+		TArray<FVector3d> Before;for(const auto& H:T.Haulers.All())Before.Add(H.Position);
+		if(Tick%1000==0)
+		{
+			if(Extra){T.Roads.RemoveFloor(Extra);Extra=0;}else{auto Other=Floor;Other.Center+=T.Fwd*120+T.Right*120;Extra=T.Roads.AddFloor(Other);}
+		}
+		T.Step();Sample();
+		if(Tick%1000==0)for(int32 I=0;I<20;++I)TestTrue(TEXT("construction revisions preserve continuous movement"),FVector3d::Dist(T.Haulers.All()[I].Position,Before[I])<=FHaulerSet::Speed*.1+.02);
+	}
+	for(auto Id:Ids)TestTrue(TEXT("each of twenty competing robots resumes and completes useful deliveries"),T.Haulers.Find(Id)->Trips>=3);
+	TestTrue(TEXT("the worksite creates real traffic waits"),Waits>0);
+	FBufferArchive Snapshot;T.Haulers.Serialize(Snapshot);FMemoryReader Reader(Snapshot);FHaulerSet Reloaded;Reloaded.Serialize(Reader);
+	TestFalse(TEXT("busy floor fleet snapshot restores"),Reader.IsError());
+	T.Haulers=MoveTemp(Reloaded);
+	for(int32 I=0;I<4000;++I){T.Step();Sample();}
+	for(auto Id:Ids)TestTrue(TEXT("each of twenty restored robots resumes useful deliveries"),T.Haulers.Find(Id)->Trips>=1);
+
+	TestEqual(TEXT("twenty-robot bodies never overlap through work and edits"),Contacts,0);
+	TestEqual(TEXT("all 1600 physical freight units are conserved every tick"),Drift,0);
+	return true;
+}
+
 #endif

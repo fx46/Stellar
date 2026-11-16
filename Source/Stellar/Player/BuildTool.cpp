@@ -3,6 +3,7 @@
 #include "Player/PlayerFrame.h"
 #include "Player/PlayerKeys.h"
 #include "Game/Factory.h"
+#include "Game/FoundationPanels.h"
 #include "Game/Construction.h"
 #include "Game/StellarWorld.h"
 #include "Terrain/PlanetTerrainActor.h"
@@ -39,14 +40,14 @@ AAstronautPawn *UAstronautBuildTool::Pawn() const
 void UAstronautBuildTool::ToggleBuildMode()
 {
 	bBuildMode = !bBuildMode;
-	Pawn()->Toast(bBuildMode ? TEXT("Build mode: 1-4 type, 5 foundation, 6 cargo bot, R rotate, LMB place, RMB or X remove, T to leave") : TEXT("Build mode off"),
+	Pawn()->Toast(bBuildMode ? TEXT("Build mode: 1-4 type, 5 foundation, 6 cargo bot, 7 floor area, R rotate, LMB place, RMB or X remove, T to leave") : TEXT("Build mode off"),
 				  FLinearColor(0.85f, 0.75f, 0.4f));
 }
 
 void UAstronautBuildTool::HandleBuildKeys(const FPlayerKeys &Keys, bool bShift)
 {
 	const EStructureType Before = BuildType;
-	const bool bWasRoad = bRoadMode;
+	const bool bWasRoad = bRoadMode || bFloorMode;
 	if (Keys.Pressed(EKeys::One))
 		BuildType = EStructureType::FoundationPad;
 	if (Keys.Pressed(EKeys::Two))
@@ -59,6 +60,7 @@ void UAstronautBuildTool::HandleBuildKeys(const FPlayerKeys &Keys, bool bShift)
 	{
 		const bool bWasHauler = bHaulerMode;
 		bRoadMode = false;
+		bFloorMode=bFloorStarted=false;
 		bRoadStarted = false;
 		bHaulerMode = false;
 		HaulerSource = 0;
@@ -73,6 +75,7 @@ void UAstronautBuildTool::HandleBuildKeys(const FPlayerKeys &Keys, bool bShift)
 		HaulerSource = 0;
 		ReassignId = 0;
 		bRoadMode = false;
+		bFloorMode=bFloorStarted=false;
 		bRoadStarted = false;
 		Pawn()->Toast(FString::Printf(TEXT("Cargo bot: LMB the depot or machine to load at, then where to unload; %s; it drives the foundation network"),
 										*Construction::Describe(FHaulerSet::Cost())),
@@ -81,6 +84,7 @@ void UAstronautBuildTool::HandleBuildKeys(const FPlayerKeys &Keys, bool bShift)
 	if (Keys.Pressed(EKeys::Five) && !bRoadMode)
 	{
 		bRoadMode = true;
+		bFloorMode=bFloorStarted=false;
 		bRoadStarted = false;
 		bHaulerMode = false;
 		HaulerSource = 0;
@@ -88,6 +92,11 @@ void UAstronautBuildTool::HandleBuildKeys(const FPlayerKeys &Keys, bool bShift)
 		Pawn()->Toast(FString::Printf(TEXT("Foundation: 6 m panels with snapping; B for free spans; LMB start/end, RMB cancel; %.1f Stone/metre, ramps to %.0f%%"),
 										Construction::RoadStonePerMetre, Roads::MaxGrade * 100),
 					  FLinearColor(0.85f, 0.75f, 0.4f));
+	}
+	if(Keys.Pressed(EKeys::Seven))
+	{
+		bFloorMode=true;bFloorStarted=false;bRoadMode=false;bRoadStarted=false;bHaulerMode=false;
+		Pawn()->Toast(TEXT("Floor area: LMB corner, aim size, LMB build; 3-8 panels each way, 9 Stone per panel; RMB cancel"));
 	}
 	if (Keys.Pressed(EKeys::R))
 		BuildYawDeg += bShift ? -15 : 15;
@@ -106,6 +115,7 @@ void UAstronautBuildTool::HidePreview()
 	{
 		P->Planet->GetStructures()->HidePreview();
 		P->Planet->GetStructures()->HideRoadPreview();
+		P->Planet->GetStructures()->HideFloorPreview();
 	}
 	bPlacementTarget = false;
 }
@@ -134,9 +144,12 @@ void UAstronautBuildTool::UpdateBuild(const FPlayerKeys &Keys, const FVector3d &
 	if (!bHit)
 	{
 		S->HidePreview();
-		S->HideRoadPreview();
+		S->HideRoadPreview();S->HideFloorPreview();
 		return;
 	}
+	if(bFloorMode)
+	{S->HidePreview();S->HideRoadPreview();UpdateFloor(Keys,Hit,bInReachToPlace);return;}
+	S->HideFloorPreview();
 	if (bRoadMode)
 	{
 		S->HidePreview();
@@ -214,6 +227,12 @@ void UAstronautBuildTool::RemoveAt(const FVector3d &Hit)
 		else if (Found != nullptr)
 			P->Toast(FString::Printf(TEXT("%s #%u: %s"), *Name, Hovered, *Why), FLinearColor(1.f, 0.5f, 0.3f));
 		Hovered = 0;
+		return;
+	}
+	if(const auto* Floor=S->GetRoads().FloorAt(Hit))
+	{
+		if(S->RemoveFloorPaid(Floor->Id,P->Inventory,P->Suit.bGodMode,Why))P->Toast(TEXT("Dismantled floor area"));
+		else P->Toast(Why,FLinearColor(1,.5f,.3f));
 		return;
 	}
 	if (const FRoad *Road = S->GetRoads().At(Hit))

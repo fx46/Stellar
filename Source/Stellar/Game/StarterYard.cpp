@@ -125,6 +125,24 @@ void AStellarWorld::BuildStarterYard(bool Bootstrap)
 	for(int32 I=0;I<5;++I) Kit.Box(Steel,FVector(-1.25+I*.16,.1,.955),FVector(.09,.30,.035));
 	Kit.PipeBetween(Dark,FVector(-2.1,-.7,.18),FVector(-2.1,1.35,.18),.025);
 	Kit.PipeBetween(Dark,FVector(-2.1,1.35,.18),FVector(1.1,1.35,.18),.025);
+	// Bench service rail, removable sensor head and a cable reel; shared static kit batches.
+	Kit.Box(Steel,FVector(0,1.45,1.8),FVector(3.1,.08,.10));
+	for(int32 I=0;I<4;++I)
+	{
+		const double X=-1.15+I*.36;
+		Kit.Box(Dark,FVector(X,1.40,1.58),FVector(.09,.09,.36));
+		Kit.Box(Steel,FVector(X,1.40,1.40),FVector(.16,.08,.07));
+		Kit.Cyl(Steel,FVector(X,1.40,1.80),.045,.12,FRotator(90,0,0));
+	}
+	Kit.Box(Paint,FVector(.72,.70,1.50),FVector(.42,.30,.25));
+	Kit.Box(Dark,FVector(.72,.53,1.50),FVector(.34,.04,.16));
+	for(double X:{.63,.81})Kit.Box(Glow,FVector(X,.505,1.50),FVector(.055,.012,.055));
+	Kit.Cyl(Dark,FVector(1.60,.75,.34),.23,.30,FRotator(90,0,0));
+	for(double Y:{.58,.92})Kit.Cyl(Steel,FVector(1.60,Y,.34),.27,.035,FRotator(90,0,0));
+	Kit.PipeBetween(Dark,FVector(1.60,.75,.18),FVector(1.85,.2,.12),.022);
+	Kit.Box(Steel,FVector(0,1.65,2.65),FVector(4.4,.16,.10));
+	for(double X:{-1.8,-.6,.6,1.8})Kit.BeamBetween(Steel,FVector(X,1.65,2.65),FVector(X,1.65,2.83),.04);
+
 
 }
 
@@ -190,6 +208,14 @@ void AStellarWorld::RefreshStarterPresentation()
 {
 	if (!StarterProps || !Structures) return;
 	StarterSupportRevision=Structures->GetSet().GetGeometryRevision();
-	const bool Supported=bStarterYard && Structures->GetSet().Nearest(EStructureType::FoundationPad,YardAt(0,7),.3);
+	const bool Pad=Structures->GetSet().Nearest(EStructureType::FoundationPad,YardAt(0,7),.3)!=nullptr;
+	const auto* Floor=Structures->GetRoads().FloorAt(YardAt(0,7));
+	const bool Supported=bStarterYard&&(Pad||Floor);
 	StarterProps->SetActorHiddenInGame(!Supported);
+	if(Supported)
+	{
+		auto Ground=YardAt(0,7,.6);
+		if(!Pad&&Floor){Ground=YardAt(0,7)-Floor->Up()*Floor->Local(YardAt(0,7)).Z+Floor->Up()*.05;}
+		StarterProps->SetActorLocation(Terrain->PlanetToWorld(Ground));
+	}
 }

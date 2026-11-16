@@ -190,7 +190,8 @@ bool FHaulerSet::Goal(const FHauler& H, const FStructureSet& Structures, const F
 	const FVector3d Half = FStructureSet::HalfSize(S->Type);
 	FVector3d End;
 	FVector3d Toward = Other != nullptr ? Other->Position : H.Position;
-	if (Roads.NearestEnd(S->Position, FMath::Max(Half.X, Half.Y) + StopMargin + AccessReach, End))
+	const double BayRadius=FMath::Sqrt(FMath::Square(Half.X+StopMargin)+FMath::Square(Half.Y+StopMargin));
+	if (Roads.NearestEnd(S->Position, BayRadius + AccessReach, End))
 		Toward = End;
 	Out = StopFor(*S, Toward);
 	return true;
@@ -443,7 +444,54 @@ void FHaulerSet::Tick(double Dt, FFactory& Factory, const FStructureSet& Structu
 	Clock += Dt;
 	if (GraphRevision != RoadRevision)
 	{
+		FLaneGraph Previous=MoveTemp(Graph);
 		Graph.Build(Roads);
+		// Unrelated construction must not turn a robot around partway through a depot approach.
+		// Keep geometrically unchanged routes and translate their transient graph indices.
+		TArray<int32> Nodes,Lanes;
+		for(const auto& Old:Previous.Nodes())
+		{
+			const int32 N=Graph.NodeAt(Old.Position);
+			Nodes.Add(N!=INDEX_NONE&&Graph.Nodes()[N].Ends==Old.Ends&&FMath::IsNearlyEqual(Graph.Nodes()[N].Radius,Old.Radius,.001)?N:INDEX_NONE);
+		}
+		TMap<uint32,TArray<int32>> ByRoad;
+		for(int32 I=0;I<Graph.Lanes().Num();++I)ByRoad.FindOrAdd(Graph.Lanes()[I].Road).Add(I);
+		for(const auto& Old:Previous.Lanes())
+		{
+			int32 Match=INDEX_NONE;
+			if(const auto* Candidates=ByRoad.Find(Old.Road))for(int32 I:*Candidates)
+				if(Graph.Lanes()[I].Start.Equals(Old.Start,.001)&&Graph.Lanes()[I].End.Equals(Old.End,.001)){Match=I;break;}
+			Lanes.Add(Match);
+		}
+		auto Zone=[&](uint64 Z)->uint64
+		{
+			const auto Kind=LaneZones::KindOf(Z);const int32 I=int32(LaneZones::IdOf(Z));
+			if(Kind==LaneZones::Bay)return Z;
+			const auto& Map=Kind==LaneZones::Node?Nodes:Lanes;
+			return Map.IsValidIndex(I)&&Map[I]!=INDEX_NONE?LaneZones::Make(Kind,uint32(Map[I])):0;
+		};
+		for(auto& H:Items)
+		{
+			if(!IsDriving(H)||H.PathRevision!=GraphRevision||H.PathFor!=H.Task||H.Route.Legs.IsEmpty())continue;
+			bool Valid=true;
+			for(const auto& Leg:H.Route.Legs)
+			{
+				if(Leg.Kind==ERouteLeg::Lane)Valid&=Lanes.IsValidIndex(Leg.Lane)&&Lanes[Leg.Lane]!=INDEX_NONE;
+				if(Leg.Kind==ERouteLeg::Connector)Valid&=Nodes.IsValidIndex(Leg.Node)&&Nodes[Leg.Node]!=INDEX_NONE;
+				for(auto Z:Leg.Zones)Valid&=Zone(Z)!=0;
+			}
+			for(const auto& Held:H.Held)Valid&=Zone(Held.Key)!=0;
+			if(!Valid)continue;
+			for(auto& Leg:H.Route.Legs)
+			{
+				if(Leg.Kind==ERouteLeg::Lane)Leg.Lane=Lanes[Leg.Lane];
+				if(Leg.Kind==ERouteLeg::Connector)Leg.Node=Nodes[Leg.Node];
+				for(auto& Z:Leg.Zones)Z=Zone(Z);
+			}
+			for(auto& Held:H.Held)Held.Key=Zone(Held.Key);
+			H.Lane=Lanes.IsValidIndex(H.Lane)?Lanes[H.Lane]:INDEX_NONE;
+			H.PathRevision=RoadRevision;
+		}
 		GraphRevision = RoadRevision;
 	}
 	// 1. Routes for driving haulers whose roads or task changed. A replan drops every reservation
@@ -520,7 +568,7 @@ void FHaulerSet::Tick(double Dt, FFactory& Factory, const FStructureSet& Structu
 		const double Rear = H.Along - Length * 0.5, Front = H.Along + Length * 0.5;
 		for (const FRouteLeg& Leg : H.Route.Legs)
 			if (Leg.Kind == ERouteLeg::Lane && Leg.EndS() > Rear && Leg.StartS < Front)
-				OnLane.FindOrAdd(Leg.Lane).Add({H.Id, Leg.LaneFrom + FMath::Max(Rear, Leg.StartS) - Leg.StartS,
+				OnLane.FindOrAdd(Leg.Lane).Add({H.Id, Leg.StartS<.001&&Leg.LaneFrom>0 ? FMath::Max(0.,Leg.LaneFrom+Rear-Leg.StartS) : Leg.LaneFrom + FMath::Max(Rear, Leg.StartS) - Leg.StartS,
 													Leg.LaneFrom + FMath::Min(Front, Leg.EndS()) - Leg.StartS});
 	}
 	// 4. Reservations, first come first served, then by ID.

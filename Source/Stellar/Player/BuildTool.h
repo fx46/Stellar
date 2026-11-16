@@ -34,6 +34,9 @@ public:
 	TArray<FString> Inspect;
 	/** Road mode (key 5): click the start, then the end; segments chain on from the last end. */
 	bool bRoadMode = false;
+	bool bFloorMode=false,bFloorStarted=false;
+	FVector3d FloorStart=FVector3d::ZeroVector;
+	FFloorCheck FloorPlacement;
 	bool bRoadStarted = false;
 	/** Optional planning-only route/held-zone overlay. */
 	bool bNetworkOverlay = false;
@@ -49,6 +52,7 @@ public:
 	bool IsRenaming() const { return RenameOverlay.IsValid(); }
 
 	// ---- keys ----
+	bool CommitFloor();
 	void ToggleBuildMode();
 	/** 1-4 choose the type, 5 roads, R / Shift+R rotate (build mode, without Ctrl). */
 	void HandleBuildKeys(const FPlayerKeys &Keys, bool bShift);
@@ -79,6 +83,10 @@ private:
 	AAstronautPawn *Pawn() const;
 	/** Road mode's part of UpdateBuild. */
 	void UpdateRoad(const FPlayerKeys &Keys, const FVector3d &Hit, bool bInReachToPlace);
+	void UpdateFloor(const FPlayerKeys& Keys,const FVector3d& Hit,bool InReach);
+	FVector3d LastFloorAim=FVector3d(1e30);
+	uint32 FloorRoadRevision=MAX_uint32,FloorStructureRevision=MAX_uint32,FloorTerrainVersion=MAX_uint32;
+	double NextFloorPreviewAt=0;
 	/** Hauler mode's part of UpdateBuild. */
 	void UpdateHauler(const FPlayerKeys &Keys, const FVector3d &Hit, bool bInReachToPlace);
 	/** RMB / X: remove the hauler near the hit, else the hovered structure, else the road under the hit, with its refund. */

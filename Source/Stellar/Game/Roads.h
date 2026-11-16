@@ -6,6 +6,23 @@
 #include "Terrain/TerrainEdits.h"
 
 class FStructureSet;
+struct FRoad;
+
+/** Saved rectangular floor, tiled in 6 m panels. Navigation is a sparse four-port cross. */
+struct FFoundationFloor
+{
+	uint32 Id=0;int32 BodyId=0;
+	FVector3d Center=FVector3d::ZeroVector,Forward=FVector3d(1,0,0);
+	int32 CellsX=3,CellsY=3;
+	FVector3d Up() const {return Center.GetSafeNormal();}
+	FVector3d X() const {return (Forward-Up()*Forward.Dot(Up())).GetSafeNormal();}
+	FVector3d Y() const {return Up().Cross(X());}
+	double HalfX() const {return CellsX*3.;}double HalfY() const {return CellsY*3.;}
+	FVector3d Local(const FVector3d& P) const {const auto D=P-Center;return {D.Dot(X()),D.Dot(Y()),D.Dot(Up())};}
+	bool Contains(const FVector3d& P,double Margin=0) const {const auto L=Local(P);return FMath::Abs(L.X)<=HalfX()+Margin&&FMath::Abs(L.Y)<=HalfY()+Margin&&FMath::Abs(L.Z)<=3.;}
+	bool IsValid() const;
+	bool OverlapsSpan(const FRoad& Road) const;
+};
 
 /**
  * A straight road segment (milestone 1, item 9): the first road kit, a flat run or a ramp.
@@ -25,6 +42,8 @@ struct FRoad
 	 * road; 1 is a single centred lane, one-way only (a two-way road is drawn and routed with 2). */
 	uint8 Lanes = 2;
 	bool bOneWay = false;
+	/** Transient generated corridor; never serialized as a separate span. */
+	bool bFloorLink=false;
 
 	/** The local up at the middle of the segment. */
 	FVector3d Up() const { return ((Start + End) * 0.5).GetSafeNormal(); }
@@ -40,6 +59,11 @@ struct FRoad
 	double Grade() const { const double R = Run(); return R > 1e-6 ? Rise() / R : 0.0; }
 	/** Length along the surface. */
 	double Length() const { return FVector3d::Dist(Start, End); }
+};
+
+struct FFloorCheck
+{
+	bool bValid=false;FString Reason;FFoundationFloor Floor;FBuildCost Cost;double Cut=0,Fill=0;
 };
 
 /** Why a road can (not) be built, for the preview and the HUD. */
@@ -65,13 +89,23 @@ public:
 	/** The road end nearest P within Radius; false if none. */
 	bool NearestEnd(const FVector3d& P, double Radius, FVector3d& OutEnd, uint32* OutRoad = nullptr) const;
 
-	const TArray<FRoad>& All() const { return Items; }
+	const TArray<FRoad>& All() const { return Floors.IsEmpty()?Items:Combined; }
+	const TArray<FFoundationFloor>& AllFloors() const {return Floors;}
+	bool CanAddFloor(const FFoundationFloor& Floor,FString& Why) const;
+	uint32 AddFloor(const FFoundationFloor& Floor);
+	bool RemoveFloor(uint32 Id);
+	const FFoundationFloor* FloorAt(const FVector3d& P,double Margin=0) const;
+	double FloorDistance(const FVector3d& P,double Limit) const;
+	bool TraceFloors(const FVector3d& From,const FVector3d& Dir,double Reach,FVector3d& Hit) const;
 	/** Changes whenever a road is added, removed or loaded (haulers replan on it). Not saved. */
 	uint32 GetRevision() const { return Revision; }
 	void Serialize(FArchive& Ar);
 
 private:
-	TArray<FRoad> Items;
+	TArray<FRoad> Items,Combined;
+	TArray<FFoundationFloor> Floors;
+	uint32 NextFloorId=1;
+	void RebuildNavigation();
 	uint32 NextId = 1;
 	uint32 Revision = 1;
 };
@@ -120,12 +154,13 @@ struct FLaneNode
 	FVector3d Position = FVector3d::ZeroVector;
 	/** Road ends meeting here. */
 	int32 Ends = 0;
+	bool bFloorOnly=false;
 	/** Lanes stop this far from Position; the connectors cross the rest. At a junction it depends on
 	 * the narrowest angle between its arms (wider for sharper ones), never more than 40 % of a road. */
 	double Radius = 0;
 	bool IsJunction() const { return Ends >= 3; }
 	/** Off-road legs may join terminals/bends, never junctions or straight panel seams. */
-	bool IsAccessible() const { return Ends <= 2 && (Ends != 2 || Radius > .001); }
+	bool IsAccessible() const { return Ends <= 2 && (Ends != 2 || (!bFloorOnly && Radius > .001)); }
 };
 
 struct FLane

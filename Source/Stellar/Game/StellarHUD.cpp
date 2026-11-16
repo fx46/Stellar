@@ -211,6 +211,36 @@ void AStellarHUD::DrawCutPreview(const AAstronautPawn* P)
 		Label(FString::Printf(TEXT("END / %.1f m FEED"),Tool->GetDraft().EndMetres),EndScreen.X+8,EndScreen.Y,Color,.9f);
 }
 
+void AStellarHUD::DrawFloorPreview(const AAstronautPawn* P)
+{
+	const auto* Build=P->FindComponentByClass<UAstronautBuildTool>();
+	if(!Build||!Build->bFloorStarted||!P->HasPlacementTarget())return;
+	const auto& F=Build->FloorPlacement.Floor;const auto* T=P->GetTerrain();
+	const FLinearColor Color=Build->Placement.bValid?FLinearColor(.3f,.9f,.6f):FLinearColor(1.f,.3f,.2f);
+	// Projected construction lines stay visible through ground that will be cut away.
+	// At most 18 grid lines; no terrain traces or per-cell scene components.
+	auto Line=[&](const FVector3d& A,const FVector3d& B,float Width,float Alpha)
+	{
+		FVector2D U,V;
+		if(!GetOwningPlayerController()->ProjectWorldLocationToScreen(T->PlanetToWorld(A+F.Up()*.1),U)||
+		   !GetOwningPlayerController()->ProjectWorldLocationToScreen(T->PlanetToWorld(B+F.Up()*.1),V))return;
+		DrawLine(U.X,U.Y,V.X,V.Y,FLinearColor(.01f,.02f,.02f,.75f),Width+2);
+		auto InkColor=Color;InkColor.A=Alpha;DrawLine(U.X,U.Y,V.X,V.Y,InkColor,Width);
+	};
+	for(int32 X=0;X<=F.CellsX;++X)
+	{
+		const auto C=F.Center+F.X()*(-F.HalfX()+X*6);
+		const bool Edge=X==0||X==F.CellsX;
+		Line(C-F.Y()*F.HalfY(),C+F.Y()*F.HalfY(),Edge?2.f:1.f,Edge?1.f:.45f);
+	}
+	for(int32 Y=0;Y<=F.CellsY;++Y)
+	{
+		const auto C=F.Center+F.Y()*(-F.HalfY()+Y*6);
+		const bool Edge=Y==0||Y==F.CellsY;
+		Line(C-F.X()*F.HalfX(),C+F.X()*F.HalfX(),Edge?2.f:1.f,Edge?1.f:.45f);
+	}
+}
+
 void AStellarHUD::DrawNetworkOverlay(const AAstronautPawn* P)
 {
 	const auto* St=P->GetPlanet()->GetStructures();const auto* T=P->GetTerrain();
@@ -222,18 +252,37 @@ void AStellarHUD::DrawNetworkOverlay(const AAstronautPawn* P)
 		if(GetOwningPlayerController()->ProjectWorldLocationToScreen(T->PlanetToWorld(A+A.GetSafeNormal()*.2),U) &&
 			GetOwningPlayerController()->ProjectWorldLocationToScreen(T->PlanetToWorld(B+B.GetSafeNormal()*.2),V))
 		{
-			DrawLine(U.X,U.Y,V.X,V.Y,FLinearColor(.005,.015,.02,.75),Width+2);
+			DrawLine(U.X,U.Y,V.X,V.Y,FLinearColor(.005f,.015f,.02f,.75f),Width+2);
 			DrawLine(U.X,U.Y,V.X,V.Y,Color,Width);
 		}
 	};
-	for(const auto& R:St->GetRoads().All()) { if(Budget<256)break;Line(R.Start,R.End,FLinearColor(.30,.57,.59,.55),1); }
+	for(const auto& R:St->GetRoads().All()) { if(Budget<256)break;Line(R.Start,R.End,FLinearColor(.30f,.57f,.59f,.55f),1); }
 	if(const auto* H=St->GetHaulers().Find(P->GetSelectedBot()))
+	{
+		auto MapLabel=[&](const FVector3d& Pos,const FString& Text,const FLinearColor& Color)
+		{
+			FVector2D S;if(!GetOwningPlayerController()->ProjectWorldLocationToScreen(T->PlanetToWorld(Pos+Pos.GetSafeNormal()*2),S))return;
+			if(S.X<Canvas->ClipX*.22||S.X>Canvas->ClipX*.77||S.Y<150*UiScale||S.Y>Canvas->ClipY-130*UiScale)return;
+			DrawRect(FLinearColor(.015f,.025f,.03f,.85f),S.X-4,S.Y-3,FMath::Min(340.f,Text.Len()*7.4f)*UiScale,24*UiScale);
+			Label(Text.Left(48),S.X,S.Y,Color,.85f);
+		};
+		const TCHAR* Action=!H->Blocked.IsEmpty()?TEXT("WAIT"):H->Task==EHaulerTask::Loading?(H->Program.bRunning?TEXT("COLLECT"):TEXT("PAUSED")):
+			H->Task==EHaulerTask::ToTarget?TEXT("DELIVER"):H->Task==EHaulerTask::Unloading?TEXT("UNLOAD"):TEXT("RETURN");
+		const FString Item=H->Program.Item==FCargoProgram::AnyItem?TEXT("cargo"):Items::NameOf(EItemType(H->Program.Item));
+		MapLabel(H->Position,FString::Printf(TEXT("#%u %s / %d of %d %s"),H->Id,Action,H->Cargo.Total(),H->Program.Batch,*Item),H->Blocked.IsEmpty()?Cool:Warm);
+		if(const auto* Source=St->GetSet().Find(H->Source))MapLabel(Source->Position,TEXT("LOAD / ")+FString::FromInt(H->Source),Cool);
+		if(const auto* Target=St->GetSet().Find(H->Target))MapLabel(Target->Position,TEXT("UNLOAD / ")+FString::FromInt(H->Target),Warm);
 		for(const auto& Leg:H->Route.Legs)
 		{
 			if(Leg.EndS()<H->Along)continue;
 			bool Held=false;for(const auto& Zone:H->Held)Held|=Leg.Zones.Contains(Zone.Key);
-			for(int32 I=1;I<Leg.Points.Num()&&Budget>0;++I)Line(Leg.Points[I-1],Leg.Points[I],Held?Warm:Cool,Held?3.f:2.f);
+			for(int32 I=1;I<Leg.Points.Num()&&Budget>0;++I)
+			{
+				if(Leg.StartS+Leg.Cum[I]<H->Along)continue;
+				Line(Leg.StartS+Leg.Cum[I-1]<H->Along?H->Position:Leg.Points[I-1],Leg.Points[I],Held?Warm:Cool,Held?3.f:2.f);
+			}
 		}
+	}
 }
 
 void AStellarHUD::DrawHUD()
@@ -265,6 +314,7 @@ void AStellarHUD::DrawHUD()
 	const bool Activity = P->IsSaveLoadPending() || !P->GetToasts().IsEmpty();
 	const float CentreBottom = FooterY - Gap - (Activity ? 122 * S : 0);
 	float LeftY = Margin, RightY = Margin;
+	if (P->IsBuildMode()&&P->IsFloorMode()) DrawFloorPreview(P);
 	if (Survey) DrawCutPreview(P);
 	if (Planning && P->ShowNetworkOverlay()) DrawNetworkOverlay(P);
 
@@ -447,11 +497,11 @@ void AStellarHUD::DrawHUD()
 	}
 	else if (P->IsBuildMode() && Mode != EViewMode::FreeCam)
 	{
-		Tool = FString::Printf(TEXT("CONSTRUCTION / %s"), P->IsRoadMode() ? TEXT("NAV DECK") : P->IsHaulerMode() ? TEXT("CARGO BOT") : FStructureSet::NameOf(P->GetBuildType()));
+		Tool = FString::Printf(TEXT("CONSTRUCTION / %s"), P->IsFloorMode()?TEXT("FLOOR AREA"):P->IsRoadMode() ? TEXT("NAV DECK") : P->IsHaulerMode() ? TEXT("CARGO BOT") : FStructureSet::NameOf(P->GetBuildType()));
 		ToolColor = Warm;
 		const auto& C = P->GetPlacement();
 		Commands.Add({P->HasPlacementTarget() ? (C.bValid ? TEXT("Ready / ") : TEXT("Blocked / ")) + C.Reason : FString(TEXT("Aim at the ground")), C.bValid ? Cool : Warning});
-		Commands.Add({TEXT("1 pad  2 depot  3 beacon  4 refinery  5 foundation  6 cargo bot | LMB place | RMB/X remove | R/wheel rotate | B snap | T close"), Muted});
+		Commands.Add({TEXT("1 pad  2 depot  3 beacon  4 refinery  5 foundation  6 cargo bot  7 floor | LMB place | RMB/X remove | R/wheel rotate | B snap | T close"), Muted});
 	}
 	else if (Planning)
 	{
