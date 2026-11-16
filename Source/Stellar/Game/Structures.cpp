@@ -485,7 +485,10 @@ void AStructuresActor::Setup(AStellarWorld* InWorld, APlanetTerrainActor* InTerr
 	LampStarved = Planet->SolidMaterial(Lin(255, 170, 40), 0.5f, 0.f, 40.f);
 	LampDisconnected = Planet->SolidMaterial(Lin(255, 50, 30), 0.5f, 0.f, 40.f);
 	// Navigation foundations: dusty deck panels and small muted registration tabs, without road paint.
-	RoadSurface = Planet->SolidMaterial(Lin(115, 111, 100), 0.86f);
+	RoadSurface=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Visual/Materials/MI_Workshop_Floor.MI_Workshop_Floor"));
+	if(!RoadSurface)RoadSurface=Planet->SolidMaterial(Lin(115,111,100),.86f);
+	Rubber=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Visual/Materials/MI_Workshop_Rubber.MI_Workshop_Rubber"));
+	if(!Rubber)Rubber=ConcreteDark;
 	RoadMarking = Planet->SolidMaterial(Lin(91, 146, 149), 0.72f);
 }
 
@@ -1127,13 +1130,18 @@ FRoadCheck AStructuresActor::CheckRoad(const FVector3d& StartPoint, const FVecto
 	}
 	for(const auto& Floor:Roads.AllFloors())if(Floor.OverlapsSpan(R))
 	{FRoadCheck C;C.Road=R;C.Reason=TEXT("span overlaps a floor; connect at a teal edge port");return C;}
-	return Roads::Evaluate(R, GroundAt, Set);
+	auto C=Roads::Evaluate(R,GroundAt,Set);if(!C.bValid)return C;
+	if(!Roads.ConnectionSplits(R,C.Splits,C.Reason)){C.bValid=false;return C;}
+	for(auto Id:C.Splits)if(RoadIsOccupied(*Roads.Find(Id)))
+	{C.bValid=false;C.Reason=TEXT("branch span is occupied; let robots clear it before splitting");return C;}
+	if(C.Splits.Num())C.Reason=FString::Printf(TEXT("branch / splits %d existing span(s) / "),C.Splits.Num())+C.Reason;
+	return C;
 }
 
 FVector3d AStructuresActor::SnapFoundationStart(const FVector3d& Point) const
 {
 	FVector3d Joined;
-	if(Roads.NearestEnd(Point,4.,Joined))return Joined;
+	if(Roads.NearestSocket(Point,4.,Joined))return Joined;
 	const auto Origin=Planet->IsStarterYard()?Planet->YardAt(0,0):Planet->SiteSurface;
 	auto P=FoundationPanels::Snap(Point,Origin,Planet->SiteForward);
 	FVector3d Hit;const auto Up=P.GetSafeNormal();
@@ -1141,72 +1149,58 @@ FVector3d AStructuresActor::SnapFoundationStart(const FVector3d& Point) const
 	return P;
 }
 
-FRoadCheck AStructuresActor::CheckFoundationPanel(const FVector3d& Start,const FVector3d& Aim) const
+FRoadCheck AStructuresActor::CheckFoundationPanel(const FVector3d& Start,const FVector3d& Aim,double HeightOffset) const
 {
 	FVector3d End=FoundationPanels::End(Start,Aim,Planet->SiteForward);
 	if(!End.Equals(Start,1e-6))
 	{
 		FVector3d Joined,Hit;
-		if(Roads.NearestEnd(End,.15,Joined))End=Joined;
+		if(FMath::Abs(HeightOffset)<.001&&Roads.NearestSocket(End,.8,Joined))End=Joined;
 		else if(Terrain->GetTerrain().Trace(End+End.GetSafeNormal()*12,-End.GetSafeNormal(),30,Terrain->GetEdits(),Hit))End=Hit;
 	}
+	End+=End.GetSafeNormal()*HeightOffset;
 	auto C=CheckRoad(Start,End,false);
 	if(!C.bValid)return C;
-	for(const auto& R:Roads.All())
-	{
-		if((R.Start.Equals(Start,.05)&&R.End.Equals(End,.05)) || (R.End.Equals(Start,.05)&&R.Start.Equals(End,.05)))
-		{C.bValid=false;C.Reason=TEXT("this panel already exists");return C;}
-		// Legacy spans have nodes only at their ends: do not promise a mid-span connection.
-		for(const auto& P:{Start,End})
-		{
-			const auto D=R.End-R.Start;const double Along=(P-R.Start).Dot(D)/FMath::Max(1e-6,D.SizeSquared());
-			if(Along>.02&&Along<.98&&FVector3d::Dist(P,R.Start+D*Along)<.25)
-			{C.bValid=false;C.Reason=TEXT("connect at a foundation endpoint; this span has no socket here");return C;}
-		}
-	}
 	C.Reason=TEXT("6 m panel / ")+C.Reason;
 	return C;
 }
 
 uint32 AStructuresActor::PlaceRoad(const FRoadCheck& Check)
 {
-	if (!Check.bValid)
-		return 0;
-	const uint32 Id = Roads.Add(Check.Road);
-	AddRoadVisuals(*Roads.Find(Id));
-	PendingGrades.Add(Roads::GradeOp(Check.Road));
+	if(!Check.bValid)return 0;
+	TArray<uint32> Changed;FString Why;const auto Id=Roads.AddConnected(Check.Road,Changed,Why);if(!Id)return 0;
+	for(auto Updated:Changed){RemoveRoadVisuals(Updated);AddRoadVisuals(*Roads.Find(Updated));}
+	PendingGrades.Add(Roads::GradeOp(Check.Road));return Id;
+}
+
+uint32 AStructuresActor::PlaceRoadPaid(const FRoadCheck& Draft,FInventory& Bag,bool Free,FString& Why)
+{
+	const auto C=CheckRoad(Draft.Road.Start,Draft.Road.End,false);
+	if(!Draft.bValid||!C.bValid){Why=C.Reason;return 0;}
+	const auto Cost=Free?FBuildCost():C.Cost;
+	if(!Construction::Pay(Bag,Cost)){Why=TEXT("foundation needs ")+Construction::Describe(Cost,&Bag);return 0;}
+	const auto Id=PlaceRoad(C);if(!Id){Construction::Receive(Bag,Cost);Why=TEXT("foundation connection changed; preview again");}
 	return Id;
 }
 
-uint32 AStructuresActor::PlaceRoadPaid(const FRoadCheck& Check, FInventory& Bag, bool bFree, FString& OutWhy)
+bool AStructuresActor::RoadIsOccupied(const FRoad& Road) const
 {
-	if (!Check.bValid)
+	for(const auto& H:Haulers.All())
 	{
-		OutWhy = Check.Reason;
-		return 0;
+		const auto D=H.Position-Road.Start,Side=H.Position.GetSafeNormal().Cross(H.Heading);
+		const double Extra=FHaulerSet::Length*.5*FMath::Abs(H.Heading.Dot(Road.Axis()))+FHaulerSet::Width*.5*FMath::Abs(Side.Dot(Road.Axis()));
+		const double Lateral=FHaulerSet::Length*.5*FMath::Abs(H.Heading.Dot(Road.Right()))+FHaulerSet::Width*.5*FMath::Abs(Side.Dot(Road.Right()));
+		const double Along=D.Dot(Road.Axis());
+		if(Along>=-Extra&&Along<=Road.Length()+Extra&&FMath::Abs(D.Dot(Road.Right()))<=Road.Width*.5+Lateral&&FMath::Abs(D.Dot(Road.Up()))<3)return true;
 	}
-	const FBuildCost Cost = bFree ? FBuildCost() : Check.Cost;
-	if (!Construction::Pay(Bag, Cost))
-	{
-		OutWhy = FString::Printf(TEXT("the road needs %s"), *Construction::Describe(Cost, &Bag));
-		return 0;
-	}
-	return PlaceRoad(Check);
+	return false;
 }
 
 bool AStructuresActor::RemoveRoad(uint32 Id)
 {
 	const FRoad* Road=Roads.Find(Id);
 	if(!Road)return false;
-	for(const auto& H:Haulers.All())
-	{
-		const FVector3d D=H.Position-Road->Start;
-		const FVector3d Side=H.Position.GetSafeNormal().Cross(H.Heading);
-		const double Extra=FHaulerSet::Length*.5*FMath::Abs(H.Heading.Dot(Road->Axis()))+FHaulerSet::Width*.5*FMath::Abs(Side.Dot(Road->Axis()));
-		const double Lateral=FHaulerSet::Length*.5*FMath::Abs(H.Heading.Dot(Road->Right()))+FHaulerSet::Width*.5*FMath::Abs(Side.Dot(Road->Right()));
-		const double Along=D.Dot(Road->Axis());
-		if(Along>=-Extra && Along<=Road->Length()+Extra && FMath::Abs(D.Dot(Road->Right()))<=Road->Width*.5+Lateral && FMath::Abs(D.Dot(Road->Up()))<3)return false;
-	}
+	if(RoadIsOccupied(*Road))return false;
 	if (!Roads.Remove(Id)) return false;
 	RemoveRoadVisuals(Id);
 	return true;

@@ -18,6 +18,7 @@ void AStellarAutomation::BuildFrontierGate()
 	if (FCString::Strifind(FCommandLine::Get(),TEXT("-fleetbench="))) { BuildFleetBench(); return; }
 	if (FCString::Strifind(FCommandLine::Get(),TEXT("-workshop="))) { BuildWorkshopGate(); return; }
 	if (FCString::Strifind(FCommandLine::Get(),TEXT("-floorarea="))) { BuildFloorGate(); return; }
+	if (FCString::Strifind(FCommandLine::Get(),TEXT("-networkedit="))) { BuildNetworkGate(); return; }
 	if (W->IsStarterYard()) { BuildStarterGate(); return; }
 	auto *F = W->GetFrontier();
 	auto *St = W->GetStructures();

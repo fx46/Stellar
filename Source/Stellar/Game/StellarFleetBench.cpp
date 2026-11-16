@@ -19,21 +19,22 @@ void AStellarAutomation::BuildFleetBench()
 {
 	auto* P=Pawn();auto* W=P->GetPlanet();auto* St=W->GetStructures();auto* T=P->GetTerrain();
 	const bool CpuOnly=FParse::Param(FCommandLine::Get(),TEXT("nullrhi"));
-    int32 Count=100;FParse::Value(FCommandLine::Get(),TEXT("-fleetcount="),Count);Count=FMath::Clamp(Count,1,500);
+    const bool Close=FParse::Param(FCommandLine::Get(),TEXT("closefleet"));
+    int32 Count=Close?20:100;FParse::Value(FCommandLine::Get(),TEXT("-fleetcount="),Count);Count=FMath::Clamp(Count,1,500);
 	P->SetCleanCapture(true);if(auto* Hud=P->GetWorld()->GetFirstPlayerController()->GetHUD())Hud->bShowHUD=false;
 	const auto Positions=MakeShared<TArray<FVector3d>>();
     const auto Bots=MakeShared<TArray<FHauler*>>();
     const auto RawPositions=MakeShared<TArray<FVector3d>>();
     const auto RawRoads=MakeShared<FRoadSet>();
-	const auto Rows=MakeShared<TArray<FString>>();Rows->Add(TEXT("phase,game_ms,render_ms,rhi_ms,gpu_ms,presentation_ms,ground_queries,draw_calls"));
+	const auto Rows=MakeShared<TArray<FString>>();Rows->Add(TEXT("phase,game_ms,render_ms,rhi_ms,gpu_ms,presentation_ms,ground_queries,draw_calls,wheel_ms,wheel_instances"));
 	const auto Resources=MakeShared<TArray<FString>>();Resources->Add(TEXT("phase,process_physical_mib,process_virtual_mib,robot_components"));
-	Steps.Add(Do([this,P,W,St,T,Count,Positions,Bots,RawPositions,RawRoads]()
+	Steps.Add(Do([this,P,W,St,T,Count,Positions,Bots,RawPositions,RawRoads,Close]()
 	{
 		St->SetSimulationSpeed(0);
 		FHaulerSet Fleet;
 		for(int32 I=0;I<Count;++I)
 		{
-			const auto Guess=W->YardAt(40+(I%25)*4,-40+(I/25)*4);
+			const auto Guess=W->YardAt(40+(I%(Close?10:25))*4,-40+(I/(Close?10:25))*4);
 			const auto Up=Guess.GetSafeNormal();FVector3d Ground=T->GetTerrain().SurfaceAt(Guess);
 			T->GetTerrain().Trace(Guess+Up*60,-Up,120,T->GetEdits(),Ground);
 			Positions->Add(Ground);
@@ -44,7 +45,14 @@ void AStellarAutomation::BuildFleetBench()
         FStructureSet Layout=St->GetSet();FFactory Factory=St->GetFactory();FRoadSet Roads=St->GetRoads();
 		St->Restore(MoveTemp(Layout),MoveTemp(Factory),MoveTemp(Roads),MoveTemp(Fleet));
 		for (int32 I=0;I<Count;++I) Bots->Add(St->GetHaulers().Find(I+1));
-        P->DirectFreeCam(W->YardAt(-5,-80,100),W->YardAt(85,-4,0));
+        if(Close)
+        {
+            const auto Eye=T->GetTerrain().SurfaceAt(W->YardAt(34,-47));
+            P->DirectFreeCam(Eye+Eye.GetSafeNormal()*1.8,(*Positions)[FMath::Min(Count-1,15)]+W->SiteUp*.65);
+            int32 Near=0;for(const auto& Pos:*Positions)Near+=FVector3d::Dist(Pos,Eye)<85;
+            Check(Near==Count,TEXT("every close-view robot is within wheel-animation range"));
+        }
+        else P->DirectFreeCam(W->YardAt(-5,-80,100),W->YardAt(85,-4,0));
 		Check(St->GetHaulers().All().Num()==Count,TEXT("requested presentation fleet exists"));
 		Check(St->NumHaulerComponents()<=Count*12,FString::Printf(TEXT("%d robots use %d components"),Count,St->NumHaulerComponents()));
 	}));
@@ -52,16 +60,17 @@ void AStellarAutomation::BuildFleetBench()
 	{
 		if(CpuOnly) Steps.Add([this](double){return StepTime>=3.;}); else Steps.Add(WaitIdle(3));
 		Steps.Add(Do([this,Name]() {VisualAt=VisualSamples.AddDefaulted();VisualSamples.Last().Name=Name;}));
-		Steps.Add([this,W,St,Positions,Bots,Rows,Moving,Name](double)
+		Steps.Add([this,W,St,Positions,Bots,Rows,Moving,Name,Count,Close](double)
 		{
 			// Presentation stress only: shared motion on real edited ground, with simulation paused.
 			if(Moving)
 				for(int32 I=0;I<Positions->Num();++I)
 					if(auto* H=(*Bots)[I])
 					{H->Position=(*Positions)[I]+W->SiteForward*(FMath::Sin(StepTime)*1.5);H->Velocity=FMath::Abs(FMath::Cos(StepTime)*1.5);}
-			Rows->Add(FString::Printf(TEXT("%s,%.6f,%.6f,%.6f,%.6f,%.6f,%d,%d"),Name,
+			if(Close&&Moving&&StepTime>1&&FMath::Abs(FMath::Cos(StepTime))>.2&&St->GetHaulerWheelInstances()!=Count*8)Check(false,TEXT("all nearby wheels animate each moving frame"));
+			Rows->Add(FString::Printf(TEXT("%s,%.6f,%.6f,%.6f,%.6f,%.6f,%d,%d,%.6f,%d"),Name,
 				FPlatformTime::ToMilliseconds(GGameThreadTime),FPlatformTime::ToMilliseconds(GRenderThreadTime),FPlatformTime::ToMilliseconds(GRHIThreadTime),
-				FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()),St->GetHaulerPresentationMs(),St->GetHaulerGroundQueries(),GNumDrawCallsRHI[0]));
+				FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()),St->GetHaulerPresentationMs(),St->GetHaulerGroundQueries(),GNumDrawCallsRHI[0],St->GetHaulerWheelMs(),St->GetHaulerWheelInstances()));
 			return StepTime>=8.;
 		});
 		Steps.Add(Do([this,St,Resources,Name](){
@@ -71,12 +80,18 @@ void AStellarAutomation::BuildFleetBench()
 		if(!CpuOnly) Steps.Add(Shot(Name));
 	};
 	Measure(TEXT("idle"),false);Measure(TEXT("moving"),true);
-	Steps.Add(Do([W,St,Positions,Bots,RawPositions,Count]()
+	Steps.Add(Do([W,St,Positions,Bots,RawPositions,Count,Close,P]()
 	{
 		double Height=-1e9;
-		for(const auto& P:*RawPositions) Height=FMath::Max(Height,(P-W->YardAt(0,0)).Dot(W->SiteUp));
+		for(const auto& GroundPos:*RawPositions) Height=FMath::Max(Height,(GroundPos-W->YardAt(0,0)).Dot(W->SiteUp));
 		Height+=.25;
 		FRoadSet Roads=St->GetRoads();
+		if(Close)
+        {
+            FFoundationFloor F;F.Center=W->YardAt(58,-32,Height);F.Forward=(W->SiteForward-F.Up()*W->SiteForward.Dot(F.Up())).GetSafeNormal();F.CellsX=F.CellsY=8;Roads.AddFloor(F);
+            P->DirectFreeCam(W->YardAt(34,-47,Height+1.8),W->YardAt(58,-32,Height+.65));
+        }
+        else
 		for(int32 Row=0;Row<FMath::DivideAndRoundUp(Count,25);++Row)
 			for(int32 Segment=0;Segment<2;++Segment)
 			{
@@ -85,7 +100,7 @@ void AStellarAutomation::BuildFleetBench()
 		FHaulerSet Fleet=St->GetHaulers();
 		for(int32 I=0;I<Count;++I)
 		{
-			(*Positions)[I]=W->YardAt(40+(I%25)*4,-40+(I/25)*4,Height);
+			(*Positions)[I]=W->YardAt(40+(I%(Close?10:25))*4,-40+(I/(Close?10:25))*4,Height);
 			auto* H=Fleet.Find(I+1);H->Position=(*Positions)[I];H->Velocity=0;
 		}
 		FStructureSet Layout=St->GetSet();FFactory Factory=St->GetFactory();

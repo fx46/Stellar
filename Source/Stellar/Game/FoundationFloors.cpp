@@ -107,6 +107,8 @@ void AStructuresActor::RefreshFloorVisuals()
 		}
 		for(double Side:{-1.,1.})
 		{
+			Boxes.Add({ConcreteDark,FVector(0,Side*(F.HalfY()-.08),-.55),FVector(F.HalfX()*2,.14,1.1),false});
+			Boxes.Add({ConcreteDark,FVector(Side*(F.HalfX()-.08),0,-.55),FVector(.14,F.HalfY()*2,1.1),false});
 			Boxes.Add({Steel,FVector(0,Side*(F.HalfY()-.07),.025),FVector(F.HalfX()*2-.08,.10,.05),false});
 			Boxes.Add({Steel,FVector(Side*(F.HalfX()-.07),0,.025),FVector(.10,F.HalfY()*2-.08,.05),false});
 			Boxes.Add({RoadMarking,FVector(0,Side*(F.HalfY()-.12),.055),FVector(1.2,.18,.02),false});

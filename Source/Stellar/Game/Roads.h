@@ -72,6 +72,7 @@ struct FRoadCheck
 	bool bValid = false;
 	FString Reason;
 	FRoad Road;
+	TArray<uint32> Splits;
 	FBuildCost Cost;
 	/** Deepest cut and highest fill the road bed needs (metres). */
 	double Cut = 0, Fill = 0;
@@ -82,6 +83,9 @@ class STELLAR_API FRoadSet
 {
 public:
 	uint32 Add(const FRoad& Road);
+	bool NearestSocket(const FVector3d& P,double Radius,FVector3d& Out) const;
+	bool ConnectionSplits(const FRoad& R,TArray<uint32>& Splits,FString& Why) const;
+	uint32 AddConnected(const FRoad& R,TArray<uint32>& Changed,FString& Why);
 	bool Remove(uint32 Id);
 	const FRoad* Find(uint32 Id) const;
 	/** The road whose surface rectangle contains P (within Margin across, 3 m vertically). */
@@ -106,6 +110,7 @@ private:
 	TArray<FFoundationFloor> Floors;
 	uint32 NextFloorId=1;
 	void RebuildNavigation();
+	void CommitConnections();
 	uint32 NextId = 1;
 	uint32 Revision = 1;
 };

@@ -275,7 +275,7 @@ void AStructuresActor::AddHaulerVisuals(const FHauler &H)
 		Batch->SetMobility(EComponentMobility::Movable);
 		Batch->SetupAttachment(Node);
 		Batch->SetStaticMesh(Mesh);
-		Batch->SetMaterial(0, Mesh == M.Tire ? ConcreteDark.Get() : Steel.Get());
+		Batch->SetMaterial(0, Mesh == M.Tire ? Rubber.Get() : Steel.Get());
 		Batch->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Batch->SetCanEverAffectNavigation(false);
 		Batch->RegisterComponent();
@@ -284,6 +284,8 @@ void AStructuresActor::AddHaulerVisuals(const FHauler &H)
 				Batch->AddInstance(FTransform(FQuat::Identity, FVector(X, Side * (Mesh == M.Tire ? .63 : .715), .29) * UU,
 											  FVector(Mesh == M.Tire ? .58 : .52, Mesh == M.Tire ? .22 : .07, Mesh == M.Tire ? .58 : .52)),
 								   false);
+		TArray<FTransform> Rest;for(int32 I=0;I<Batch->GetInstanceCount();++I){FTransform Pose;Batch->GetInstanceTransform(I,Pose,false);Rest.Add(Pose);}
+		WheelTransforms.Add(Batch,MoveTemp(Rest));
 		Wheels.Add(Batch);
 	}
 	HaulerWheelBatches.Add(H.Id, MoveTemp(Wheels));
@@ -312,6 +314,7 @@ void AStructuresActor::RemoveHaulerVisuals(uint32 Id)
 	}
 	HaulerParts.Remove(Id);
 	HaulerPoseInputs.Remove(Id);
+	if(const auto* Wheels=HaulerWheelBatches.Find(Id))for(auto* Batch:*Wheels)WheelTransforms.Remove(Batch);
 	HaulerWheelBatches.Remove(Id);
 	HaulerWheelAngles.Remove(Id);
 }
@@ -327,9 +330,10 @@ void AStructuresActor::UpdateHaulerVisuals()
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(StellarHaulerPresentation);
 	static const bool Measure=FCString::Strifind(FCommandLine::Get(),TEXT("-fleetbench=")) != nullptr;
+	static const bool LegacyWheels=FParse::Param(FCommandLine::Get(),TEXT("legacywheelupdates"));
 	static const bool DisableCache=FParse::Param(FCommandLine::Get(),TEXT("nofleetposecache"));
     const double Start=Measure?FPlatformTime::Seconds():0;
-	HaulerGroundQueries=0;
+	HaulerGroundQueries=0;HaulerWheelMs=0;HaulerWheelInstances=0;
 	if (Terrain == nullptr || !Terrain->IsInitialized())
 		return;
 	const uint32 TerrainVersion=Terrain->GetEdits()->GetVersion(), RoadVersion=Roads.GetRevision();
@@ -384,10 +388,21 @@ void AStructuresActor::UpdateHaulerVisuals()
 		}
 		if (H.Velocity > .05 && FVector::DistSquared(Pose.GetLocation(), Eye) < FMath::Square(90 * UU))
 		{
+			TRACE_CPUPROFILER_EVENT_SCOPE(StellarRobotWheels);
+            const double WheelStart=Measure?FPlatformTime::Seconds():0;
 			double &Angle = HaulerWheelAngles.FindOrAdd(H.Id);
 			Angle = FMath::Fmod(Angle + H.Velocity * GetWorld()->GetDeltaSeconds() / .29, UE_DOUBLE_TWO_PI);
 			if (const auto *Wheels = HaulerWheelBatches.Find(H.Id))
 				for (auto *Batch : *Wheels)
+                {
+                    HaulerWheelInstances+=Batch->GetInstanceCount();
+                    if(!LegacyWheels)
+                    {
+                        auto& Poses=WheelTransforms.FindChecked(Batch);
+                        for(auto& T:Poses)T.SetRotation(FQuat(FVector::YAxisVector,Angle));
+                        Batch->BatchUpdateInstancesTransforms(0,Poses,false,true,true);
+                        continue;
+                    }
 					for (int32 I = 0; I < Batch->GetInstanceCount(); ++I)
 					{
 						FTransform T;
@@ -395,6 +410,8 @@ void AStructuresActor::UpdateHaulerVisuals()
 						T.SetRotation(FQuat(FVector::YAxisVector, Angle));
 						Batch->UpdateInstanceTransform(I, T, false, I == Batch->GetInstanceCount() - 1, true);
 					}
+                }
+            if(Measure)HaulerWheelMs+=(FPlatformTime::Seconds()-WheelStart)*1000.;
 		}
 		if (const TPair<UStaticMeshComponent *, UStaticMeshComponent *> *Parts = HaulerParts.Find(H.Id))
 		{

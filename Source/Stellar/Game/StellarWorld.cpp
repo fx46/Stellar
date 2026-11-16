@@ -182,7 +182,8 @@ void AStellarWorld::EnsureBuilt()
 		return;
 	bBuilt = true;
 
-	Solid = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Visual/Materials/M_IndustrialHQ.M_IndustrialHQ"));
+	Solid = LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Visual/Materials/M_Workshop_Surface.M_Workshop_Surface"));
+	if(!Solid)Solid=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Visual/Materials/M_IndustrialHQ.M_IndustrialHQ"));
 	if (!Solid)
 		Solid = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Materials/M_Solid.M_Solid"));
 	if (Solid == nullptr)

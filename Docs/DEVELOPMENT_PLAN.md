@@ -1,6 +1,8 @@
 IMPORTANT MOODBOARD TO FOLLOW:
 https://app.milanote.com/1Xngqm1geLoo8b?p=xxai85m7tti
 
+Implemented 2026-11-16: [workshop surface quality, nearby fleet measurements and network editing](WORKSHOP_FINISH.md). Clear legacy spans now split at branch sockets, ramp ends have height controls and connection previews, and nearby wheel submission has a measured CPU reduction. Next: raw-ground cost, larger connected production layouts and further terrain/contact art.
+
 > Copied from the Godot project (`fx46/StellarGodot`, `NewGodotProject/docs/DEVELOPMENT_PLAN.md`, commit a0d7cc1). It still describes the Godot code; the Unreal port follows its milestones.
 
 # Stellar development plan

@@ -40,6 +40,7 @@ public:
 	bool bRoadStarted = false;
 	/** Optional planning-only route/held-zone overlay. */
 	bool bNetworkOverlay = false;
+	double RoadHeightOffset=0;
 	FVector3d RoadStart = FVector3d::ZeroVector;
 	FRoadCheck RoadPlacement;
 	/** Hauler mode (key 6): click the structure to load at, then the one to unload at. */
@@ -53,12 +54,13 @@ public:
 
 	// ---- keys ----
 	bool CommitFloor();
+	bool CommitRoad();
 	void ToggleBuildMode();
 	/** 1-4 choose the type, 5 roads, R / Shift+R rotate (build mode, without Ctrl). */
 	void HandleBuildKeys(const FPlayerKeys &Keys, bool bShift);
 	void ToggleSnap();
-	/** Wheel in build mode: rotate. */
-	void ScrollRotate(int32 Wheel) { BuildYawDeg += Wheel * 15; }
+	/** Wheel while drawing a span adjusts height; otherwise rotates the structure. */
+	void ScrollRotate(int32 Wheel) {if(bRoadMode&&bRoadStarted)RoadHeightOffset=FMath::Clamp(RoadHeightOffset+Wheel*.25,-6.,6.);else BuildYawDeg+=Wheel*15;}
 
 	// ---- per frame ----
 	/** Inspect lines and the hovered structure for what the view hits (planning view or build mode). */

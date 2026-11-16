@@ -99,7 +99,7 @@ void UAstronautBuildTool::HandleBuildKeys(const FPlayerKeys &Keys, bool bShift)
 		Pawn()->Toast(TEXT("Floor area: LMB corner, aim size, LMB build; 3-8 panels each way, 9 Stone per panel; RMB cancel"));
 	}
 	if (Keys.Pressed(EKeys::R))
-		BuildYawDeg += bShift ? -15 : 15;
+		ScrollRotate(bShift?-1:1);
 }
 
 void UAstronautBuildTool::ToggleSnap()
@@ -261,18 +261,19 @@ void UAstronautBuildTool::UpdateRoad(const FPlayerKeys &Keys, const FVector3d &H
 		Placement.Reason = bInReachToPlace ? TEXT("foundation start / 6 m panel grid; B toggles free spans") : TEXT("too far - walk closer, or plan it from above (O)");
 		if (bReady && Keys.Pressed(EKeys::LeftMouseButton) && bInReachToPlace)
 		{
-			RoadStart = Start;
+			RoadStart = Start;RoadHeightOffset=0;
 			bRoadStarted = true;
 		}
 		if (bReady && (Keys.Pressed(EKeys::RightMouseButton) || Keys.Pressed(EKeys::X)))
 			RemoveAt(Hit);
 		return;
 	}
-	RoadPlacement = bSnap ? S->CheckFoundationPanel(RoadStart,Hit) : S->CheckRoad(RoadStart,Hit,false);
+	RoadPlacement = bSnap ? S->CheckFoundationPanel(RoadStart,Hit,RoadHeightOffset) : S->CheckRoad(RoadStart,Hit+Hit.GetSafeNormal()*RoadHeightOffset,false);
 	Placement = FPlacementCheck();
 	Placement.Position = RoadPlacement.Road.End;
 	Placement.bValid = RoadPlacement.bValid;
 	Placement.Reason = TEXT("foundation ") + RoadPlacement.Reason;
+	if(bSnap)Placement.Reason+=FString::Printf(TEXT(" / height %+.2f m / R or wheel adjust, Shift R lower"),RoadHeightOffset);
 	if (Placement.bValid && !P->Suit.bGodMode)
 	{
 		if (Construction::CanPay(P->Inventory, RoadPlacement.Cost))
@@ -295,23 +296,21 @@ void UAstronautBuildTool::UpdateRoad(const FPlayerKeys &Keys, const FVector3d &H
 		P->Toast(TEXT("Foundation cancelled"));
 		return;
 	}
-	if (Keys.Pressed(EKeys::LeftMouseButton))
+	if(Keys.Pressed(EKeys::LeftMouseButton))CommitRoad();
+}
+
+bool UAstronautBuildTool::CommitRoad()
+{
+	auto* P=Pawn();FString Why=Placement.Reason;
+	if(bBuildMode&&bRoadMode&&bRoadStarted&&Placement.bValid)
 	{
-		FString Why = Placement.Reason;
-		const FBuildCost Cost = P->Suit.bGodMode ? FBuildCost() : RoadPlacement.Cost;
-		if (Placement.bValid)
+		if(const auto Id=P->GetPlanet()->GetStructures()->PlaceRoadPaid(RoadPlacement,P->Inventory,P->Suit.bGodMode,Why))
 		{
-			if (const uint32 Id = S->PlaceRoadPaid(RoadPlacement, P->Inventory, P->Suit.bGodMode, Why))
-			{
-				P->Toast(FString::Printf(TEXT("Built foundation #%u: %.0f m, grade %+.0f%%, for %s"), Id, RoadPlacement.Road.Run(),
-										 RoadPlacement.Road.Grade() * 100, *Construction::Describe(Cost)),
-						 FLinearColor(0.6f, 1.f, 0.6f));
-				RoadStart = RoadPlacement.Road.End; // the next segment starts where this one ends
-				return;
-			}
+			P->Toast(FString::Printf(TEXT("Built foundation #%u / %s"),Id,*Construction::Describe(RoadPlacement.Cost)),FLinearColor(.6f,1.f,.6f));
+			RoadStart=RoadPlacement.Road.End;return true;
 		}
-		P->Toast(FString::Printf(TEXT("Can't build: %s"), *Why), FLinearColor(1.f, 0.5f, 0.3f));
 	}
+	P->Toast(TEXT("Can't build: ")+Why,FLinearColor(1.f,.5f,.3f));return false;
 }
 
 void UAstronautBuildTool::UpdateHauler(const FPlayerKeys &Keys, const FVector3d &Hit, bool bInReachToPlace)

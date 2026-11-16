@@ -28,6 +28,7 @@ void APlanetTerrainActor::Initialize()
 	FParse::Value(FCommandLine::Get(), TEXT("-terraingroupmin="), Grouping.MinLevel);
 	FParse::Value(FCommandLine::Get(), TEXT("-terraingrouplevels="), Grouping.Levels);
 	Grouping.Levels = FMath::Clamp(Grouping.Levels, 1, 4);
+	if (TerrainMaterial == nullptr) TerrainMaterial=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Visual/Materials/M_WorkshopTerrain.M_WorkshopTerrain"));
 	if (TerrainMaterial == nullptr)
 	{
 		if (!FParse::Param(FCommandLine::Get(), TEXT("noquarrydress")) && !FParse::Param(FCommandLine::Get(), TEXT("nofrontier")) &&

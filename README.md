@@ -4,6 +4,8 @@ Current direction: **small programmable cargo robots on modular navigation found
 
 The [floor-area follow-up](Docs/FLOOR_AREAS.md) adds **T / 7** rectangular service floors, automatic edge connections, walking support, clearer selected-program feedback and a tested 20-robot worksite.
 
+The [surface, close-fleet and editing pass](Docs/WORKSHOP_FINISH.md) adds micro-surface materials, dark rubber, measured nearby wheel batching, automatic splitting of clear spans, connection previews and height-adjustable ramps.
+
 New sessions open in a **small assembly yard** with one cargo robot, two physical depots, a short panelled navigation deck, a service bench, finite starter stock and construction materials. **R** opens the robot's cargo program; choose item, source, batch/wait condition, destination, repeat and run state. **O** opens planning; **T** builds. See [the starter-yard implementation and validation](Docs/STARTER_YARD.md). The quarry remains available with `-legacyquarry`; saves restore their own scenario.
 
 Initial [100/500-robot CPU profiling and compact traffic](Docs/FLEET_SCALING.md) are implemented: cached ground poses, smaller padded clearances, route-search optimization and saved-queue verification. The [rendered follow-up](Docs/FLEET_RENDERING.md) confirms a parked frame-time gain; CPU movement/component costs and larger connected-junction stress remain open.
@@ -76,8 +78,8 @@ The [HUD readability pass](Docs/HUD_READABILITY_PASS.md) records the walking/pla
 | V (planning) | Toggle foundation links and the selected robot's route/held-zone overlay: cyan route, amber held zones |
 | B (build mode) | Toggle snapping: navigation spans 6 m, foundation pads 8 m, other structures 1 m; structure rotation 15 degrees |
 | N | Rename the selected or hovered survey beacon; Enter saves, Escape cancels |
-| T | Build mode (walking or planning view): 1 pad, 2 depot, 3 beacon, 4 refinery, 5 navigation foundation; R or wheel rotate; LMB place, RMB/X remove (refused while it holds items). Building is paid from the pockets (Stone from digging, Iron Ingots from the refinery); dismantling refunds half |
-| 5 (build mode) | Navigation foundations: LMB start, then extend snapped 6 m spans; B toggles free spans (4–64 m), RMB cancels. 6 m wide, ramps up to 12%; shared endpoints connect automatically |
+| T | Build mode (walking or planning view): 1 pad, 2 depot, 3 beacon, 4 refinery, 5 navigation foundation; R or wheel rotate structures or adjust span height; LMB place, RMB/X remove (refused while it holds items). Building is paid from the pockets (Stone from digging, Iron Ingots from the refinery); dismantling refunds half |
+| 5 (build mode) | Navigation foundations: LMB start, then extend snapped 6 m spans; B toggles free spans (4–64 m), RMB cancels. R/Shift+R or wheel adjusts end height by 0.25 m. Clear spans split at branch sockets; endpoints match height automatically. 6 m wide, ramps up to 12% |
 | 7 (build mode) | Floor area: click a corner, size an 18–48 m rectangle on the 6 m grid, then click to build; 9 Stone per panel. Matching edge centres connect. RMB/X cancels a draft or dismantles an empty area |
 | 6 (build mode) | Hauler: LMB the depot or machine to load at, then where to unload (11 Iron Ingot + 10 Stone); it drives the roads between them in its own lane, keeping a safe gap to the hauler ahead, waiting its turn at junctions and queueing on the road behind a busy stop. LMB on an existing hauler gives it a new loop (free, keeps its cargo). RMB / X on a hauler dismantles it |
 | E / Shift+E (walking, at a depot or refinery) | Hand delivery: unload pockets into a depot, or ore into a refinery's input / take a depot's stock, or a refinery's output |

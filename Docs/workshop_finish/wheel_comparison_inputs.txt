@@ -1,0 +1,15 @@
+Algorithm : SHA256
+Hash      : EBA7AA0237289E88B157293844FF0D161B93D38ABB436E4806DECA7AF71F7E5E
+Path      : C:\Projects\Stellar\Binaries\Win64\UnrealEditor-Stellar.dll
+
+Algorithm : SHA256
+Hash      : A7AB2A70E305D3099D17FA5A4347E5BDDF28E7B9FB5528FE6B97543A40310BA8
+Path      : C:\Projects\Stellar\Content\Visual\Materials\M_Robot_Surface.uasset
+
+Algorithm : SHA256
+Hash      : 81F263EFDBEC1610CB26999AA4B11CA0503165971A77FEEB54DA8CE6AB8F780E
+Path      : C:\Projects\Stellar\Content\Visual\Materials\M_IndustrialHQ.uasset
+
+Algorithm : SHA256
+Hash      : 51768682409B616C76185E7F0F5320BC6911E8BE4C3CCA3B9D0A7B5210D7B592
+Path      : C:\Projects\Stellar\Content\Visual\Materials\M_TerrainQuarry.uasset

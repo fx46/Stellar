@@ -22,7 +22,8 @@ ARockScatter::ARockScatter()
 void ARockScatter::Setup(APlanetTerrainActor *InTerrain, UMaterialInterface *InMaterial)
 {
 	Terrain = InTerrain;
-	Material = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Visual/Materials/M_Rock.M_Rock"));
+	Material=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Visual/Materials/M_WorkshopRock.M_WorkshopRock"));
+	if(!Material)Material=LoadObject<UMaterialInterface>(nullptr,TEXT("/Game/Visual/Materials/M_Rock.M_Rock"));
 	if (!Material)
 		Material = InMaterial;
 	SetActorLocationAndRotation(Terrain->GetActorLocation(), Terrain->GetActorQuat());

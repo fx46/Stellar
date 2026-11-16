@@ -38,6 +38,7 @@ private:
 	void DrawCutPreview(const AAstronautPawn* P);
 	void DrawNetworkOverlay(const AAstronautPawn* P);
 	void DrawFloorPreview(const AAstronautPawn* P);
+	void DrawSpanPreview(const AAstronautPawn* P);
 	void RefreshPlanning(const AAstronautPawn* P, const AStellarWorld* W);
 
 	float UiScale = 1.f;

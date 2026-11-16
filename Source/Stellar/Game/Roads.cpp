@@ -792,3 +792,5 @@ bool FLaneGraph::FindRoute(const FVector3d& From, const FVector3d& Heading, cons
 	OutRoute.Add(MoveTemp(Exit));
 	return true;
 }
+
+void FRoadSet::CommitConnections(){RebuildNavigation();Revision=NextRevision();}

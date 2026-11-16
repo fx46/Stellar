@@ -211,6 +211,26 @@ void AStellarHUD::DrawCutPreview(const AAstronautPawn* P)
 		Label(FString::Printf(TEXT("END / %.1f m FEED"),Tool->GetDraft().EndMetres),EndScreen.X+8,EndScreen.Y,Color,.9f);
 }
 
+void AStellarHUD::DrawSpanPreview(const AAstronautPawn* P)
+{
+	const auto* B=P->FindComponentByClass<UAstronautBuildTool>();if(!B||!B->bRoadStarted||!P->HasPlacementTarget())return;
+	const auto& R=B->RoadPlacement.Road;const auto* T=P->GetTerrain();const auto Color=B->Placement.bValid?Cool:Warning;
+	auto Line=[&](const FVector3d& A,const FVector3d& C,const FLinearColor& InkColor,float Width=2.f)
+	{
+		FVector2D U,V;if(!GetOwningPlayerController()->ProjectWorldLocationToScreen(T->PlanetToWorld(A),U)||!GetOwningPlayerController()->ProjectWorldLocationToScreen(T->PlanetToWorld(C),V))return;
+		DrawLine(U.X,U.Y,V.X,V.Y,FLinearColor(.01f,.02f,.02f,.8f),Width+2);DrawLine(U.X,U.Y,V.X,V.Y,InkColor,Width);
+	};
+	const auto Side=R.Right()*R.Width*.5,Up=R.Up()*.1;
+	for(double S:{-1.,1.})Line(R.Start+Side*S+Up,R.End+Side*S+Up,Color);
+	Line(R.Start-Side+Up,R.Start+Side+Up,Color);Line(R.End-Side+Up,R.End+Side+Up,Color);
+	for(const auto& End:{R.Start,R.End})for(int32 I=0;I<16;++I)
+	{
+		const double A=I*UE_DOUBLE_TWO_PI/16,C=(I+1)*UE_DOUBLE_TWO_PI/16;
+		Line(End+Up+(R.Axis()*FMath::Cos(A)+R.Right()*FMath::Sin(A))*.5,End+Up+(R.Axis()*FMath::Cos(C)+R.Right()*FMath::Sin(C))*.5,Color);
+	}
+	for(auto Id:B->RoadPlacement.Splits)if(const auto* Old=P->GetPlanet()->GetStructures()->GetRoads().Find(Id))Line(Old->Start+Up,Old->End+Up,Warm,3.f);
+}
+
 void AStellarHUD::DrawFloorPreview(const AAstronautPawn* P)
 {
 	const auto* Build=P->FindComponentByClass<UAstronautBuildTool>();
@@ -314,6 +334,7 @@ void AStellarHUD::DrawHUD()
 	const bool Activity = P->IsSaveLoadPending() || !P->GetToasts().IsEmpty();
 	const float CentreBottom = FooterY - Gap - (Activity ? 122 * S : 0);
 	float LeftY = Margin, RightY = Margin;
+	if (P->IsBuildMode()&&P->IsRoadMode()) DrawSpanPreview(P);
 	if (P->IsBuildMode()&&P->IsFloorMode()) DrawFloorPreview(P);
 	if (Survey) DrawCutPreview(P);
 	if (Planning && P->ShowNetworkOverlay()) DrawNetworkOverlay(P);
@@ -501,7 +522,7 @@ void AStellarHUD::DrawHUD()
 		ToolColor = Warm;
 		const auto& C = P->GetPlacement();
 		Commands.Add({P->HasPlacementTarget() ? (C.bValid ? TEXT("Ready / ") : TEXT("Blocked / ")) + C.Reason : FString(TEXT("Aim at the ground")), C.bValid ? Cool : Warning});
-		Commands.Add({TEXT("1 pad  2 depot  3 beacon  4 refinery  5 foundation  6 cargo bot  7 floor | LMB place | RMB/X remove | R/wheel rotate | B snap | T close"), Muted});
+		Commands.Add({P->IsRoadMode()?TEXT("LMB start / extend | RMB cancel | R / wheel raise height | Shift R lower | B grid / free | T close"):TEXT("1 pad  2 depot  3 beacon  4 refinery  5 foundation  6 cargo bot  7 floor | LMB place | RMB/X remove | R/wheel rotate | B snap | T close"), Muted});
 	}
 	else if (Planning)
 	{

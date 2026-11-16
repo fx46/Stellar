@@ -1,5 +1,7 @@
 # Foundation floor areas — 2026-11-16
 
+Follow-up: [surface materials, nearby fleet performance and span editing](WORKSHOP_FINISH.md) now adds the walking-view material pass, measured wheel batching, branch splitting and height-adjustable ramps. The evidence below records the initial floor-area increment.
+
 The construction kit now includes filled industrial floor rectangles, with automatic navigation through four edge ports. Walking-scale details add panel fasteners, inset service covers, a workshop tool rail, removable sensor head and cable reel. The selected robot's planning overlay labels its current instruction, batch/cargo, loading bay and destination, and draws only the remaining route.
 
 ![Compact robots on a service floor](floor_areas/scale.png)

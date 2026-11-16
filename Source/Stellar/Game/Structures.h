@@ -189,7 +189,7 @@ public:
 	void ShowFloorPreview(const FFloorCheck& Check);
 	void HideFloorPreview();
 	bool TraceBuilt(const FVector3d& From,const FVector3d& Dir,double Reach,FVector3d& Hit) const;
-	FRoadCheck CheckFoundationPanel(const FVector3d& Start,const FVector3d& Aim) const;
+	FRoadCheck CheckFoundationPanel(const FVector3d& Start,const FVector3d& Aim,double HeightOffset=0) const;
 	/** Snap a road start: an existing road end within 4 m, else the middle of the nearest pad
 	 * edge within 6 m, else the point itself. */
 	FVector3d SnapRoadStart(const FVector3d& Point) const;
@@ -232,6 +232,8 @@ public:
 	int32 NumRoadInstances() const;
 	/** Components drawing the haulers (each a node and its boxes). */
 	int32 NumHaulerComponents() const;
+	double GetHaulerWheelMs() const {return HaulerWheelMs;}
+	int32 GetHaulerWheelInstances() const {return HaulerWheelInstances;}
 	double GetHaulerPresentationMs() const { return HaulerPresentationMs; }
 	int32 GetHaulerGroundQueries() const { return HaulerGroundQueries; }
 	bool GetHaulerVisualPose(uint32 Id, FTransform& Pose) const;
@@ -275,6 +277,7 @@ private:
 	UPROPERTY(Transient)
 	TArray<TObjectPtr<USceneComponent>> FloorPreviews;
 	void RemoveRoadVisuals(uint32 Id);
+	bool RoadIsOccupied(const FRoad& Road) const;
 	/** Junction pads and stop lines (milestone 2), redrawn whenever the roads change. */
 	void UpdateJunctionVisuals();
 	/** Add box instances in the batches of the region around a frame. */
@@ -370,6 +373,8 @@ private:
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInterface> RoadSurface;
 	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInterface> Rubber;
+	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInterface> RoadMarking;
 	/** The road preview: valid and invalid slabs, each a node with three boxes. */
 	UPROPERTY(Transient)
@@ -383,6 +388,7 @@ private:
 	TMap<uint32, TPair<UStaticMeshComponent*, UStaticMeshComponent*>> HaulerParts;
 	TMap<uint32,TArray<UInstancedStaticMeshComponent*>> HaulerWheelBatches;
 	TMap<uint32,double> HaulerWheelAngles;
+	TMap<UInstancedStaticMeshComponent*,TArray<FTransform>> WheelTransforms;
 	void AddHaulerVisuals(const FHauler& H);
 	void RemoveHaulerVisuals(uint32 Id);
 	struct FHaulerPoseInput
@@ -392,7 +398,8 @@ private:
 	};
 	TMap<uint32,FHaulerPoseInput> HaulerPoseInputs;
 	FTransform HaulerPlanetFrame=FTransform::Identity;
-	double HaulerPresentationMs = 0;
+	double HaulerPresentationMs = 0,HaulerWheelMs=0;
+	int32 HaulerWheelInstances=0;
 	int32 HaulerGroundQueries = 0;
 	void UpdateHaulerVisuals();
 	TSharedPtr<FFactory> Factory;
