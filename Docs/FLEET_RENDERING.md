@@ -1,5 +1,7 @@
 # Rendered fleet follow-up — 2026-11-15
 
+Follow-up 2026-11-16: the [workshop/network slice](WORKSHOP_NETWORK.md) implements the first body-component reduction and records a new matched comparison at explicitly native rendering scale. The measurements below remain the historical pose-cache comparison.
+
 The previously blocked [fleet GPU check](FLEET_SCALING.md) is now complete for the fixed overhead fixture. At **500 parked robots**, caching reduces median frame time from **14.18 to 4.35 ms**. Moving 500 robots still costs **18.39 ms on foundations** and **30.83 ms on raw ground**. GPU time on the moving foundations is about **3.44 ms**. The remaining bottleneck in this view points toward CPU presentation/scene updates.
 
 ## Conditions and method

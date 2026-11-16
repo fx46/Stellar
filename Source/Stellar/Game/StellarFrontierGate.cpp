@@ -16,6 +16,7 @@ void AStellarAutomation::BuildFrontierGate()
 {
 	AStellarWorld *W = Pawn()->GetPlanet();
 	if (FCString::Strifind(FCommandLine::Get(),TEXT("-fleetbench="))) { BuildFleetBench(); return; }
+	if (FCString::Strifind(FCommandLine::Get(),TEXT("-workshop="))) { BuildWorkshopGate(); return; }
 	if (W->IsStarterYard()) { BuildStarterGate(); return; }
 	auto *F = W->GetFrontier();
 	auto *St = W->GetStructures();

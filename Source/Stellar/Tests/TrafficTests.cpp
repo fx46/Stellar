@@ -529,4 +529,68 @@ bool FSmallRobotLegacyQueue::RunTest(const FString&)
 	return true;
 }
 
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FBusyRobotJunction,"Stellar.Traffic.BusyCompactJunction",TrafficTestFlags)
+bool FBusyRobotJunction::RunTest(const FString&)
+{
+	FTown T;
+	const TArray<FVector2D> Bays={{-44,0},{-44,10},{44,0},{44,10},{0,44},{10,44},{0,-44},{10,-44}};
+	TArray<uint32> Stops,Ids;
+	for(const auto& B:Bays) {Stops.Add(T.Depot(B.X,B.Y));T.Stock(Stops.Last(),EItemType::IronOre,400);}
+	uint32 West=0;
+	for(const auto& D:{FVector2D(-1,0),FVector2D(1,0),FVector2D(0,1),FVector2D(0,-1)})
+		for(int32 I=0;I<6;++I){const auto R=T.Road(D.X*I*6,D.Y*I*6,D.X*(I+1)*6,D.Y*(I+1)*6);if(D.X<0&&I==0)West=R;}
+	const int32 Targets[]={2,5,0,7,6,3,4,1}; // straight pairs plus a turning cycle
+	for(int32 I=0;I<Stops.Num();++I)
+	{
+		Ids.Add(T.Hauler(Stops[I],Stops[Targets[I]]));auto* H=T.Haulers.Find(Ids.Last());
+		H->Program.Batch=8;H->Program.bWaitForBatch=true;
+		FVector3d End;T.Roads.NearestEnd(H->Position,20,End);H->Heading=(End-H->Position).GetSafeNormal();
+	}
+	int32 Contacts=0,Shared=0,Drift=0,Waits=0,Tick=0;
+	FLaneGraph CheckGraph;uint32 CheckedRevision=MAX_uint32;
+	auto Sample=[&]()
+	{
+		++Tick;
+		if(CheckedRevision!=T.Roads.GetRevision()){CheckGraph.Build(T.Roads);CheckedRevision=T.Roads.GetRevision();}
+		const auto& All=T.Haulers.All();Drift+=T.Total(EItemType::IronOre)!=3200;
+		for(int32 I=0;I<All.Num();++I)
+		{
+			Waits+=!All[I].WaitingFor.IsEmpty();const auto Under=JunctionsUnder(All[I]);
+			for(int32 J=I+1;J<All.Num();++J)
+			{
+				if(Touch(All[I],All[J]))
+				{
+					++Contacts;
+					if(Contacts<=6)UE_LOG(LogStellar,Display,TEXT("Busy touch tick %d: #%u (%.2f,%.2f) task %d %s / #%u (%.2f,%.2f) task %d %s"),Tick,
+						All[I].Id,(All[I].Position-T.O).Dot(T.Fwd),(All[I].Position-T.O).Dot(T.Right),int32(All[I].Task),*All[I].Blocked,
+						All[J].Id,(All[J].Position-T.O).Dot(T.Fwd),(All[J].Position-T.O).Dot(T.Right),int32(All[J].Task),*All[J].Blocked);
+				}
+				for(const auto Node:JunctionsUnder(All[J]))
+					Shared+=CheckGraph.Nodes().IsValidIndex(Node)&&CheckGraph.Nodes()[Node].IsJunction()&&Under.Contains(Node);
+			}
+		}
+	};
+	for(int32 I=0;I<6000;++I){T.Step();Sample();}
+	for(auto Id:Ids)TestTrue(TEXT("every competing robot completes several deliveries"),T.Haulers.Find(Id)->Trips>=3);
+	TestTrue(TEXT("the shared network actually produces reservation waits"),Waits>0);
+	// Park before dismantling so the edit is equivalent to the player's occupied-link guard.
+	for(auto Id:Ids)T.Haulers.Find(Id)->Program.bRunning=false;
+	for(int32 I=0;I<800;++I){T.Step();Sample();}
+	for(auto Id:Ids)TestTrue(TEXT("pause returns all robots to their own bays"),T.Haulers.Find(Id)->Task==EHaulerTask::Loading);
+	const FRoad Link=*T.Roads.Find(West);T.Roads.Remove(West);
+	for(auto Id:Ids)T.Haulers.Find(Id)->Program.bRunning=true;
+	for(int32 I=0;I<300;++I){T.Step();Sample();}
+	bool NoRoute=false;for(auto Id:Ids)NoRoute|=T.Haulers.Find(Id)->Blocked.Contains(TEXT("no route"));
+	TestTrue(TEXT("severing the west arm reports a missing route"),NoRoute);
+	TArray<int32> Before;for(auto Id:Ids)Before.Add(T.Haulers.Find(Id)->Trips);
+	T.Roads.Add(Link);
+	for(int32 I=0;I<1600;++I){T.Step();Sample();}
+	for(int32 I=0;I<Ids.Num();++I)TestTrue(TEXT("every robot recovers after reconnecting"),T.Haulers.Find(Ids[I])->Trips>Before[I]);
+	TestEqual(TEXT("robot bodies never overlap, including initial and edited states"),Contacts,0);
+	TestEqual(TEXT("no two bodies occupy the same junction"),Shared,0);
+	TestEqual(TEXT("all 3200 freight units are conserved on every tick"),Drift,0);
+	return true;
+}
+
 #endif

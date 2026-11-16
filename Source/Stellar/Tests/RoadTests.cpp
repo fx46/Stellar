@@ -4,6 +4,7 @@
 #include "Stellar.h"
 #include "Game/Construction.h"
 #include "Game/Roads.h"
+#include "Game/FoundationPanels.h"
 #include "Game/Structures.h"
 #include "Game/WorldSave.h"
 #include "Terrain/PlanetTerrain.h"
@@ -291,6 +292,39 @@ bool FStellarRoadSetAndSave::RunTest(const FString&)
 		AddError(TEXT("could not read the test save back"));
 	IFileManager::Get().Delete(*Path);
 	IFileManager::Get().Delete(*(Path + TEXT(".bak")));
+	return true;
+}
+
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FFoundationPanelGrid,"Stellar.Roads.FoundationPanelGrid",RoadTestFlags)
+bool FFoundationPanelGrid::RunTest(const FString&)
+{
+	const FVector3d Up=FVector3d(.3,.2,1).GetSafeNormal(),O=Up*1000000.;
+	const auto X=Up.Cross(FVector3d(0,0,1)).GetSafeNormal(),Y=Up.Cross(X);
+	const auto P=FoundationPanels::Snap(O+X*7.2+Y*11.1,O,X);
+	TestTrue(TEXT("start uses a repeatable six metre lattice"),P.Equals(O+X*6+Y*12,1e-7));
+	TestTrue(TEXT("aiming diagonally chooses a cardinal panel"),FoundationPanels::End(O,O+X*18+Y*9,X).Equals(O+X*6,1e-7));
+	TestTrue(TEXT("an aim on the start does not create a panel"),FoundationPanels::End(O,O+X*.1,X).Equals(O,1e-7));
+	FVector3d Walk=O;
+	for(const auto& D:{X,Y,-X,-Y}) Walk=FoundationPanels::End(Walk,Walk+D*20,X);
+	TestTrue(TEXT("a closed four-panel loop reconnects within graph tolerance"),Walk.Equals(O,.001));
+	FRoadSet Roads;
+	for(const auto& D:{X,Y,-X,-Y}) {FRoad R;R.Start=O;R.End=O+D*6;Roads.Add(R);}
+	FLaneGraph G;G.Build(Roads);int32 Junctions=0;
+	for(const auto& N:G.Nodes())Junctions+=N.Ends==4;
+	TestEqual(TEXT("four panel ends automatically form one four-way junction"),Junctions,1);
+	FRoute Route;FString Why;
+	TestTrue(TEXT("the panel junction routes between opposite arms"),G.FindRoute(O-X*6,X,O+X*6,1.,0,0,Route,Why));
+	FRoadSet Straight;
+	for(int32 I=0;I<3;++I){FRoad R;R.Start=O+X*I*6;R.End=O+X*(I+1)*6;Straight.Add(R);}
+	G.Build(Straight);int32 Seams=0,Short=0;
+	for(const auto& N:G.Nodes())if(N.Ends==2){Seams+=N.Radius==0;TestFalse(TEXT("a straight seam cannot be used for an unprotected off-network merge"),N.IsAccessible());}
+	for(const auto& L:G.Lanes())Short+=L.bShort;
+	TestEqual(TEXT("aligned panel seams do not trim usable lane length"),Seams,2);
+	TestEqual(TEXT("a straight panel corridor has proper waiting lanes"),Short,0);
+	TestTrue(TEXT("the continuous corridor has an endpoint-to-endpoint route"),G.FindRoute(O,X,O+X*18,4.,0,0,Route,Why));
+	TArray<FVector3d> Points;Route.Flatten(Points);
+	for(int32 I=1;I<Points.Num();++I)TestTrue(TEXT("a zero-length seam never makes the route double back"),(Points[I]-Points[I-1]).Dot(X)>-.001);
 	return true;
 }
 

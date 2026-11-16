@@ -3,7 +3,9 @@ param(
     [string]$Label='current',
     [switch]$SkipBuild,
     [switch]$Render,
-    [switch]$DisablePoseCache
+    [switch]$DisablePoseCache,
+    [switch]$LegacyRobotBody,
+    [ValidateRange(25,100)][int]$ScreenPercentage=100
 )
 $ErrorActionPreference='Stop'
 if($Label -notmatch '^[a-zA-Z0-9_-]+$'){throw 'Use a simple benchmark label'}
@@ -25,13 +27,24 @@ foreach($count in @(100,500)){
     $directory=Join-Path $out "presentation-$count-$mode"
     New-Item -ItemType Directory -Force -Path $directory | Out-Null
     if($Render){
-        $gpu=& nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits
-        if($LASTEXITCODE -ne 0 -or [int]($gpu | Select-Object -First 1) -gt 5){throw 'GPU is busy; a clean rendered benchmark needs <=5% prelaunch utilization'}
-        $gpu | Set-Content -LiteralPath "$directory\gpu-before.txt"
+        $idleStreak=0; $gpuSamples=@()
+        for($attempt=0;$attempt -lt 20;$attempt++){
+            $gpu=& nvidia-smi --query-gpu=utilization.gpu --format=csv,noheader,nounits
+            if($LASTEXITCODE -ne 0){throw 'Cannot read prelaunch GPU utilization'}
+            $gpuPercent=[int]($gpu | Select-Object -First 1);$gpuSamples+=$gpuPercent
+            if($gpuPercent -le 5){$idleStreak++}else{$idleStreak=0}
+            if($idleStreak -ge 3){break}
+            Start-Sleep -Milliseconds 500
+        }
+        $gpuSamples | Set-Content -LiteralPath "$directory\gpu-before-samples.txt"
+        if($idleStreak -lt 3){throw 'GPU is busy; need three consecutive <=5% readings before rendering'}
+        $gpuPercent | Set-Content -LiteralPath "$directory\gpu-before.txt"
     }
     $arguments=@($project,'-game','-windowed','-ForceRes','-RenderOffscreen','-ResX=1600','-ResY=900',
         '-unattended','-nosplash','-nosound',"-fleetbench=$directory","-fleetcount=$count","-abslog=$directory\game.log")
     if($DisablePoseCache){$arguments+='-nofleetposecache'}
+    if($LegacyRobotBody){$arguments+='-legacyrobotbody'}
+    if($Render){$arguments+="-ExecCmds=r.ScreenPercentage $ScreenPercentage"}
     if(-not $Render){$arguments+='-nullrhi'}
     $quoted=$arguments | ForEach-Object {'"'+$_.Replace('"','\"')+'"'}
     $process=Start-Process -FilePath "$Engine\Binaries\Win64\UnrealEditor.exe" -ArgumentList $quoted -WindowStyle Hidden -PassThru
@@ -40,6 +53,9 @@ foreach($count in @(100,500)){
     if($process.ExitCode -ne 0 -or $log -match 'TRIAL FAIL:' -or $log -notmatch 'Automation finished \('){throw "Presentation $count failed or incomplete"}
     if(-not (Test-Path -LiteralPath "$directory\presentation.csv")){throw "Presentation $count produced no data"}
     $samples=Import-Csv -LiteralPath "$directory\presentation.csv"
+    $expectedComponents=$count*$(if($LegacyRobotBody){11}else{6})
+    $resources=Import-Csv -LiteralPath "$directory\resources.csv"
+    if(@($resources | Where-Object {[int]$_.robot_components -ne $expectedComponents}).Count){throw "Unexpected robot component count at $count"}
     foreach($phase in @('idle','moving','network_moving')){
         if(@($samples | Where-Object phase -eq $phase).Count -lt 2){throw "Presentation $count missed samples for $phase"}
         if($Render -and -not (Test-Path -LiteralPath "$directory\$phase.png")){throw "Presentation $count missed screenshot $phase"}

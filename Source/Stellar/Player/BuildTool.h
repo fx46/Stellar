@@ -35,6 +35,8 @@ public:
 	/** Road mode (key 5): click the start, then the end; segments chain on from the last end. */
 	bool bRoadMode = false;
 	bool bRoadStarted = false;
+	/** Optional planning-only route/held-zone overlay. */
+	bool bNetworkOverlay = false;
 	FVector3d RoadStart = FVector3d::ZeroVector;
 	FRoadCheck RoadPlacement;
 	/** Hauler mode (key 6): click the structure to load at, then the one to unload at. */

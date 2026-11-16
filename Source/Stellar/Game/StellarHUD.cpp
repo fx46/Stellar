@@ -211,6 +211,31 @@ void AStellarHUD::DrawCutPreview(const AAstronautPawn* P)
 		Label(FString::Printf(TEXT("END / %.1f m FEED"),Tool->GetDraft().EndMetres),EndScreen.X+8,EndScreen.Y,Color,.9f);
 }
 
+void AStellarHUD::DrawNetworkOverlay(const AAstronautPawn* P)
+{
+	const auto* St=P->GetPlanet()->GetStructures();const auto* T=P->GetTerrain();
+	int32 Budget=768;
+	auto Line=[&](const FVector3d& A,const FVector3d& B,const FLinearColor& Color,float Width)
+	{
+		if(--Budget<0)return;
+		FVector2D U,V;
+		if(GetOwningPlayerController()->ProjectWorldLocationToScreen(T->PlanetToWorld(A+A.GetSafeNormal()*.2),U) &&
+			GetOwningPlayerController()->ProjectWorldLocationToScreen(T->PlanetToWorld(B+B.GetSafeNormal()*.2),V))
+		{
+			DrawLine(U.X,U.Y,V.X,V.Y,FLinearColor(.005,.015,.02,.75),Width+2);
+			DrawLine(U.X,U.Y,V.X,V.Y,Color,Width);
+		}
+	};
+	for(const auto& R:St->GetRoads().All()) { if(Budget<256)break;Line(R.Start,R.End,FLinearColor(.30,.57,.59,.55),1); }
+	if(const auto* H=St->GetHaulers().Find(P->GetSelectedBot()))
+		for(const auto& Leg:H->Route.Legs)
+		{
+			if(Leg.EndS()<H->Along)continue;
+			bool Held=false;for(const auto& Zone:H->Held)Held|=Leg.Zones.Contains(Zone.Key);
+			for(int32 I=1;I<Leg.Points.Num()&&Budget>0;++I)Line(Leg.Points[I-1],Leg.Points[I],Held?Warm:Cool,Held?3.f:2.f);
+		}
+}
+
 void AStellarHUD::DrawHUD()
 {
 	TRACE_CPUPROFILER_EVENT_SCOPE(StellarHudDraw);
@@ -241,6 +266,7 @@ void AStellarHUD::DrawHUD()
 	const float CentreBottom = FooterY - Gap - (Activity ? 122 * S : 0);
 	float LeftY = Margin, RightY = Margin;
 	if (Survey) DrawCutPreview(P);
+	if (Planning && P->ShowNetworkOverlay()) DrawNetworkOverlay(P);
 
 	const auto& Motion = P->GetMotionState();
 	const auto& Suit = P->GetSuit();
@@ -431,7 +457,7 @@ void AStellarHUD::DrawHUD()
 	{
 		Tool = TEXT("PLANNING / NETWORK OPERATIONS");
 		Commands.Add({TEXT("WASD pan | Q/E or middle-drag turn | wheel zoom | LMB select | R robot program | T construct | O/Esc return"), Ink});
-		Commands.Add({TEXT("Inspect vehicles and local buffers to trace the material flow. [H] controls"), Muted});
+		Commands.Add({TEXT("V network overlay / cyan route, amber held zones | Inspect robots and local buffers. H controls"), Muted});
 	}
 	else if (Mode == EViewMode::Walk)
 	{

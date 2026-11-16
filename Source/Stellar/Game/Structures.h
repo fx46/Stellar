@@ -180,6 +180,8 @@ public:
 	/** A road from Start to End (points on the ground), snapped when bSnap: the start to a road end
 	 * or a pad edge, the heading to 15 degree steps and the length to 2 m. Fills the cost. */
 	FRoadCheck CheckRoad(const FVector3d& Start, const FVector3d& End, bool bSnap) const;
+	FVector3d SnapFoundationStart(const FVector3d& Point) const;
+	FRoadCheck CheckFoundationPanel(const FVector3d& Start,const FVector3d& Aim) const;
 	/** Snap a road start: an existing road end within 4 m, else the middle of the nearest pad
 	 * edge within 6 m, else the point itself. */
 	FVector3d SnapRoadStart(const FVector3d& Point) const;
@@ -287,6 +289,8 @@ private:
 	TObjectPtr<APlanetTerrainActor> Terrain;
 	UPROPERTY(Transient)
 	TObjectPtr<UStaticMesh> Cube;
+	UPROPERTY(Transient)
+	TObjectPtr<UStaticMesh> RobotBody;
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInterface> Concrete;
 	UPROPERTY(Transient)

@@ -85,7 +85,7 @@ void UAstronautBuildTool::HandleBuildKeys(const FPlayerKeys &Keys, bool bShift)
 		bHaulerMode = false;
 		HaulerSource = 0;
 		ReassignId = 0;
-		Pawn()->Toast(FString::Printf(TEXT("Foundation: LMB start, LMB end (chains on), RMB cancel; %.1f Stone per metre, ramps up to %.0f%%"),
+		Pawn()->Toast(FString::Printf(TEXT("Foundation: 6 m panels with snapping; B for free spans; LMB start/end, RMB cancel; %.1f Stone/metre, ramps to %.0f%%"),
 										Construction::RoadStonePerMetre, Roads::MaxGrade * 100),
 					  FLinearColor(0.85f, 0.75f, 0.4f));
 	}
@@ -235,11 +235,11 @@ void UAstronautBuildTool::UpdateRoad(const FPlayerKeys &Keys, const FVector3d &H
 	if (!bRoadStarted)
 	{
 		S->HideRoadPreview();
-		const FVector3d Start = bSnap ? S->SnapRoadStart(Hit) : Hit;
+		const FVector3d Start = bSnap ? S->SnapFoundationStart(Hit) : Hit;
 		Placement = FPlacementCheck();
 		Placement.Position = Start;
 		Placement.bValid = bInReachToPlace;
-		Placement.Reason = bInReachToPlace ? TEXT("foundation start (snaps to pad edges and foundation ends)") : TEXT("too far - walk closer, or plan it from above (O)");
+		Placement.Reason = bInReachToPlace ? TEXT("foundation start / 6 m panel grid; B toggles free spans") : TEXT("too far - walk closer, or plan it from above (O)");
 		if (bReady && Keys.Pressed(EKeys::LeftMouseButton) && bInReachToPlace)
 		{
 			RoadStart = Start;
@@ -249,7 +249,7 @@ void UAstronautBuildTool::UpdateRoad(const FPlayerKeys &Keys, const FVector3d &H
 			RemoveAt(Hit);
 		return;
 	}
-	RoadPlacement = S->CheckRoad(RoadStart, Hit, bSnap);
+	RoadPlacement = bSnap ? S->CheckFoundationPanel(RoadStart,Hit) : S->CheckRoad(RoadStart,Hit,false);
 	Placement = FPlacementCheck();
 	Placement.Position = RoadPlacement.Road.End;
 	Placement.bValid = RoadPlacement.bValid;

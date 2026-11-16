@@ -1,5 +1,7 @@
 # Compact fleets: CPU scaling and traffic — 2026-11-15
 
+Follow-up 2026-11-16: the [workshop/network slice](WORKSHOP_NETWORK.md) adds the detailed six-component body, 6 m panels, route/held-zone overlays, contested-junction recovery and further rendered performance measurements. The original CPU measurements below are retained.
+
 Small cargo robots now use a **2.8 × 1.6 m padded traffic footprint** instead of the old 6 × 2.5 m truck envelope. Stationary presentation reuses a ground pose until its inputs change, and route search uses a minimum-cost heap. This supports the small-robot foundation-network direction without changing the visual kit or save format.
 
 The strongest measured gain is parked robot presentation: at 500 robots, the measured CPU scope falls from **14.2571 ms to 0.0533 ms**. This is a CPU-only fixture with rendering disabled. It is not a frame-rate or GPU claim. Moving 500 robots across raw edited ground still costs about **17 ms** in that scope and needs further work.

@@ -9,6 +9,8 @@
 #include "Engine/Engine.h"
 #include "RenderTimer.h"
 #include "RHI.h"
+#include "RHIStats.h"
+#include "HAL/PlatformMemory.h"
 #include "Misc/Parse.h"
 #include "Misc/CommandLine.h"
 #include "Misc/FileHelper.h"
@@ -23,7 +25,8 @@ void AStellarAutomation::BuildFleetBench()
     const auto Bots=MakeShared<TArray<FHauler*>>();
     const auto RawPositions=MakeShared<TArray<FVector3d>>();
     const auto RawRoads=MakeShared<FRoadSet>();
-	const auto Rows=MakeShared<TArray<FString>>();Rows->Add(TEXT("phase,game_ms,render_ms,rhi_ms,gpu_ms,presentation_ms,ground_queries"));
+	const auto Rows=MakeShared<TArray<FString>>();Rows->Add(TEXT("phase,game_ms,render_ms,rhi_ms,gpu_ms,presentation_ms,ground_queries,draw_calls"));
+	const auto Resources=MakeShared<TArray<FString>>();Resources->Add(TEXT("phase,process_physical_mib,process_virtual_mib,robot_components"));
 	Steps.Add(Do([this,P,W,St,T,Count,Positions,Bots,RawPositions,RawRoads]()
 	{
 		St->SetSimulationSpeed(0);
@@ -56,12 +59,15 @@ void AStellarAutomation::BuildFleetBench()
 				for(int32 I=0;I<Positions->Num();++I)
 					if(auto* H=(*Bots)[I])
 					{H->Position=(*Positions)[I]+W->SiteForward*(FMath::Sin(StepTime)*1.5);H->Velocity=FMath::Abs(FMath::Cos(StepTime)*1.5);}
-			Rows->Add(FString::Printf(TEXT("%s,%.6f,%.6f,%.6f,%.6f,%.6f,%d"),Name,
+			Rows->Add(FString::Printf(TEXT("%s,%.6f,%.6f,%.6f,%.6f,%.6f,%d,%d"),Name,
 				FPlatformTime::ToMilliseconds(GGameThreadTime),FPlatformTime::ToMilliseconds(GRenderThreadTime),FPlatformTime::ToMilliseconds(GRHIThreadTime),
-				FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()),St->GetHaulerPresentationMs(),St->GetHaulerGroundQueries()));
+				FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles()),St->GetHaulerPresentationMs(),St->GetHaulerGroundQueries(),GNumDrawCallsRHI[0]));
 			return StepTime>=8.;
 		});
-		Steps.Add(Do([this](){VisualAt=INDEX_NONE;}));
+		Steps.Add(Do([this,St,Resources,Name](){
+			VisualAt=INDEX_NONE;const auto M=FPlatformMemory::GetStats();
+			Resources->Add(FString::Printf(TEXT("%s,%.3f,%.3f,%d"),Name,M.UsedPhysical/(1024.*1024.),M.UsedVirtual/(1024.*1024.),St->NumHaulerComponents()));
+		}));
 		if(!CpuOnly) Steps.Add(Shot(Name));
 	};
 	Measure(TEXT("idle"),false);Measure(TEXT("moving"),true);
@@ -155,9 +161,10 @@ void AStellarAutomation::BuildFleetBench()
 		Check(After.GetLocation().Equals(RoadPose->GetLocation(),2.),TEXT("scene restore rebuilds an identical pose despite repeated robot IDs"));
 	}));
 
-	Steps.Add(Do([this,St,Rows,Count]()
+	Steps.Add(Do([this,St,Rows,Resources,Count]()
 	{
 		FFileHelper::SaveStringArrayToFile(*Rows,*(Folder/TEXT("presentation.csv")));
+		FFileHelper::SaveStringArrayToFile(*Resources,*(Folder/TEXT("resources.csv")));
 		Check(St->GetHaulers().All().Num()==Count,TEXT("render benchmark does not consume or spawn robots"));
 	}));
 }

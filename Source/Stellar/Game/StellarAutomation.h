@@ -39,6 +39,7 @@ class STELLAR_API AStellarAutomation : public AActor
 	void BuildFrontierGate();
 	void BuildStarterGate();
 	void BuildFleetBench();
+	void BuildWorkshopGate();
 	void BuildVisualBench();
 	void WriteVisualBench();
 	void BuildTrial();

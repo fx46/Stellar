@@ -1,4 +1,5 @@
 #include "Game/Roads.h"
+#include "Game/FoundationPanels.h"
 #include <queue>
 #include <vector>
 #include <functional>
@@ -295,6 +296,8 @@ namespace
 	/** A cubic curve from A (heading DA) to B (heading DB), sampled. */
 	void Curve(const FVector3d& A, const FVector3d& DA, const FVector3d& B, const FVector3d& DB, TArray<FVector3d>& Out)
 	{
+		if(A.Equals(B,.001))
+		{Out={A,B};return;} // A straight panel seam has no artificial excursion or turn.
 		const double K = FMath::Max(2.0, FVector3d::Dist(A, B) * 0.45);
 		const FVector3d C1 = A + DA * K, C2 = B - DB * K;
 		constexpr int32 Samples = 8;
@@ -362,15 +365,27 @@ void FLaneGraph::Build(const FRoadSet& Roads)
 	{
 		TArray<TArray<FVector3d>> Arms;
 		Arms.SetNum(NodeList.Num());
+		TArray<TArray<const FRoad*>> Incident;
+		Incident.SetNum(NodeList.Num());
 		for (int32 R = 0; R < Roads.All().Num(); R++)
 		{
 			const FRoad& Road = Roads.All()[R];
 			Arms[RoadNodes[R].A].Add(Road.End - Road.Start);
 			Arms[RoadNodes[R].B].Add(Road.Start - Road.End);
+			Incident[RoadNodes[R].A].Add(&Road);
+			Incident[RoadNodes[R].B].Add(&Road);
 		}
 		for (int32 I = 0; I < NodeList.Num(); I++)
 		{
 			FLaneNode& N = NodeList[I];
+			const auto UpAtNode=N.Position.GetSafeNormal();
+			if(N.Ends==2 && (Arms[I][0]-UpAtNode*Arms[I][0].Dot(UpAtNode)).GetSafeNormal().Dot(
+				(Arms[I][1]-UpAtNode*Arms[I][1].Dot(UpAtNode)).GetSafeNormal())<-.999999)
+			{
+				const FRoad* First=Incident[I][0];const FRoad* Second=Incident[I][1];
+				if(First->Length()<=FoundationPanels::Pitch+.2&&Second->Length()<=FoundationPanels::Pitch+.2&&FMath::IsNearlyEqual(First->Width,Second->Width,.001)&&First->Lanes==Second->Lanes&&First->bOneWay==Second->bOneWay)
+					N.Radius=0.; // Equal straight panels form a continuous lane, not a series of short locks.
+			}
 			if (!N.IsJunction())
 				continue;
 			const FVector3d Up = N.Position.GetSafeNormal();

@@ -7,6 +7,7 @@
 #include "Terrain/PlanetTerrainActor.h"
 #include "Terrain/RockScatter.h"
 #include "Components/SceneComponent.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Stellar.h"
 #include "Game/Ambience.h"
@@ -32,8 +33,14 @@ void AStellarWorld::BuildStarterYard(bool Bootstrap)
 	StarterSource=Place(EStructureType::Depot,-20,0);
 	StarterTarget=Place(EStructureType::Depot,20,0);
 	Place(EStructureType::FoundationPad,0,7);
-	const auto Deck=Structures->CheckRoad(YardAt(-12,0),YardAt(12,0),false);
-	if (Deck.bValid) Structures->PlaceRoad(Deck);
+	// Every panel end is a real network socket, including the starter's south-facing branch.
+	for(int32 X=-12;X<12;X+=6)
+	{
+		const auto Deck=Structures->CheckRoad(YardAt(X,0),YardAt(X+6,0),false);
+		if(Deck.bValid)Structures->PlaceRoad(Deck);
+	}
+	const auto Branch=Structures->CheckRoad(YardAt(0,0),YardAt(0,-6),false);
+	if(Branch.bValid)Structures->PlaceRoad(Branch);
 	FInventory Stock;
 	Stock.Add(EItemType::Stone,160); Stock.Add(EItemType::IronOre,32);
 	Structures->GetFactory().Deliver(Stock,StarterSource,EItemType::Stone,160);
@@ -62,7 +69,9 @@ void AStellarWorld::BuildStarterYard(bool Bootstrap)
 	FKit::FMeshes Meshes; Meshes.Cube=CubeMesh; Meshes.Cylinder=CylinderMesh; Meshes.Sphere=SphereMesh;
 	FKit Kit(StarterProps,Base,Meshes);
 	auto Mat=[&](float R,float G,float B,float Metal=0.f) { return SolidMaterial(FLinearColor(R,G,B),.72f,Metal); };
-	auto* Steel=Mat(.16f,.18f,.18f,.65f); auto* Paint=Mat(.38f,.3f,.14f,.2f); auto* Dark=Mat(.055f,.065f,.07f,.2f);
+	auto* Steel=SolidMaterial(FLinearColor(.17f,.19f,.20f),.43f,.82f);
+	auto* Paint=SolidMaterial(FLinearColor(.40f,.29f,.10f),.61f,.25f);
+	auto* Dark=Mat(.045f,.055f,.06f,.3f);
 	auto* Glow=SolidMaterial(FLinearColor(.38f,.66f,.7f),.6f,0,2.f);
 	for (double X : {-2.5,2.5})
 		for (double Y : {-1.8,1.8}) Kit.Box(Steel,FVector(X,Y,1.4),FVector(.14,.14,2.8));
@@ -83,6 +92,40 @@ void AStellarWorld::BuildStarterYard(bool Bootstrap)
 	Kit.Box(Steel,FVector(2.1,-.9,.24),FVector(.75,.8,.48));
 	Kit.Box(Paint,FVector(2.1,-.9,.5),FVector(.8,.85,.08));
 	Kit.Box(Glow,FVector(0,0,2.75),FVector(1.3,.13,.035));
+	// Roof seams, drainage lip and open service truss; no extra scene components per detail.
+	for(double X:{-1.8,-.9,0.,.9,1.8}) Kit.Box(Steel,FVector(X,0,2.925),FVector(.025,4.,.035));
+	for(double Y:{-1.96,1.96}) Kit.Box(Dark,FVector(0,Y,2.86),FVector(5.35,.055,.20));
+	for(double X:{-2.5,2.5})
+	{
+		Kit.BeamBetween(Steel,FVector(X,-1.8,2.65),FVector(X,-1.1,2.25),.07);
+		Kit.BeamBetween(Steel,FVector(X,1.8,2.65),FVector(X,1.1,2.25),.07);
+		for(double Y:{-1.8,1.8})Kit.Box(Paint,FVector(X,Y,.12),FVector(.34,.34,.24));
+	}
+	// Socket plates and tethered service cable behind the battery cases.
+	for(double X:{-1.1,0.,1.1})
+	{
+		Kit.Box(Steel,FVector(X,1.35,1.22),FVector(.32,.04,.25));
+		Kit.Box(Dark,FVector(X,1.32,1.22),FVector(.16,.035,.12));
+		Kit.PipeBetween(Dark,FVector(X,1.3,1.2),FVector(X,1.08,1.02),.018);
+		for(double Y:{.38,1.02})Kit.Box(Steel,FVector(X,Y,1.14),FVector(.055,.06,.23));
+	}
+	// A replaceable wheel and an exposed square receiver make the bench read as robot assembly.
+	Kit.Box(Dark,FVector(.2,-.73,.55),FVector(1.15,.65,.12));
+	for(double X:{-.27,.67})for(double Y:{-.96,-.50})Kit.Box(Steel,FVector(X,Y,.25),FVector(.06,.06,.50));
+	Kit.Box(Paint,FVector(.2,-.73,.72),FVector(.68,.48,.21));
+	for(double X:{-.12,.52})
+	{
+		Kit.Box(Steel,FVector(X,-1.,.72),FVector(.16,.06,.17));
+		Kit.Box(Dark,FVector(X,-1.04,.72),FVector(.08,.025,.08));
+	}
+	if(auto* Tire=LoadObject<UStaticMesh>(nullptr,TEXT("/Game/Visual/Meshes/SM_Frontier_Tire.SM_Frontier_Tire")))
+		Kit.Mesh(Tire,Dark,FVector(1.3,-.8,.31),FVector(.58,.22,.58));
+	if(auto* Wheel=LoadObject<UStaticMesh>(nullptr,TEXT("/Game/Visual/Meshes/SM_Frontier_Wheel.SM_Frontier_Wheel")))
+		Kit.Mesh(Wheel,Steel,FVector(1.3,-.88,.31),FVector(.52,.07,.52));
+	for(int32 I=0;I<5;++I) Kit.Box(Steel,FVector(-1.25+I*.16,.1,.955),FVector(.09,.30,.035));
+	Kit.PipeBetween(Dark,FVector(-2.1,-.7,.18),FVector(-2.1,1.35,.18),.025);
+	Kit.PipeBetween(Dark,FVector(-2.1,1.35,.18),FVector(1.1,1.35,.18),.025);
+
 }
 
 void AStellarWorld::PrepareSavedScenario(bool Starter, bool Site, bool HasFrontier, bool Bootstrap)

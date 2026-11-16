@@ -125,6 +125,8 @@ void AAstronautPawn::HandleInput(const FPlayerKeys &Keys, float Dt)
 	}
 	if (Keys.Pressed(EKeys::H))
 		bShowHints = !bShowHints;
+	if (Mode==EViewMode::Planning && Keys.Pressed(EKeys::V))
+	{ Build->bNetworkOverlay=!Build->bNetworkOverlay; Toast(Build->bNetworkOverlay?TEXT("Network overlay: cyan route / amber held zones"):TEXT("Network overlay off")); }
 	if (Keys.Pressed(EKeys::P))
 		bShowPerf = !bShowPerf;
 	if (Keys.Pressed(EKeys::Home))

@@ -158,7 +158,8 @@ uint32 AStructuresActor::HaulerAt(const FVector3d &P, double Radius) const
 FInventory AStructuresActor::SiteStock() const
 {
 	FInventory Sum = Factory->Aggregate();
-	for (const TPair<EItemType, int32> &P : Haulers.Aggregate().Contents())
+	const FInventory Boarded=Haulers.Aggregate();
+	for (const TPair<EItemType, int32> &P : Boarded.Contents())
 		Sum.Add(P.Key, P.Value);
 	if (Planet && Planet->GetFrontier() && Planet->GetFrontier()->GetState().bPresent)
 		for (const auto &Item : Planet->GetFrontier()->GetState().Buffer.Contents())
@@ -212,7 +213,7 @@ void AStructuresActor::AddHaulerVisuals(const FHauler &H)
 	if (Cube == nullptr || HaulerVisuals.Contains(H.Id))
 		return;
 	// Starter cargo robot: 2.6 x 1.5 m, low battery chassis, removable hopper and sensor bridge.
-	// Traffic keeps its conservative legacy clearance; no save/cargo/reservation semantics change here.
+	// Presentation is independent of the padded CargoRobotTraffic collision profile.
 	USceneComponent *Node = NewObject<USceneComponent>(this);
 	Node->SetMobility(EComponentMobility::Movable);
 	Node->SetupAttachment(Root);
@@ -223,6 +224,16 @@ void AStructuresActor::AddHaulerVisuals(const FHauler &H)
 	M.Cylinder = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
 	M.Tire = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Visual/Meshes/SM_Frontier_Tire.SM_Frontier_Tire"));
 	M.Wheel = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Visual/Meshes/SM_Frontier_Wheel.SM_Frontier_Wheel"));
+	// The fixed body is one reusable Nanite mesh. Wheels, cargo and live status remain separate.
+	if (RobotBody && !FParse::Param(FCommandLine::Get(),TEXT("legacyrobotbody")))
+	{
+		auto* Body=NewObject<UStaticMeshComponent>(this);
+		Body->SetMobility(EComponentMobility::Movable);Body->SetupAttachment(Node);
+		Body->SetStaticMesh(RobotBody);Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Body->SetCanEverAffectNavigation(false);Body->RegisterComponent();
+	}
+	else
+	{
 	FKit K(this, Node, M);
 	K.Box(Steel, FVector(0,0,.39), FVector(2.4,1.12,.22));
 	for (double Y : {-.47,.47})
@@ -253,6 +264,7 @@ void AStructuresActor::AddHaulerVisuals(const FHauler &H)
 	K.Box(ConcreteDark,FVector(1.115,0,1.16),FVector(.025,.6,.075));
 	K.Box(Steel,FVector(1.23,0,.4),FVector(.14,1.15,.16));
 	for (double Y : {-.42,.42}) K.Box(Lamp,FVector(1.307,Y,.47),FVector(.025,.12,.055));
+	}
 	// Wheel positions are immutable; only their local pitch changes, under a shared vehicle root.
 	TArray<UInstancedStaticMeshComponent *> Wheels;
 	for (UStaticMesh *Mesh : {M.Tire, M.Wheel})

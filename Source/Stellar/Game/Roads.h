@@ -124,8 +124,8 @@ struct FLaneNode
 	 * the narrowest angle between its arms (wider for sharper ones), never more than 40 % of a road. */
 	double Radius = 0;
 	bool IsJunction() const { return Ends >= 3; }
-	/** Off-road legs (to and from stops) may join here: not at a junction. */
-	bool IsAccessible() const { return Ends <= 2; }
+	/** Off-road legs may join terminals/bends, never junctions or straight panel seams. */
+	bool IsAccessible() const { return Ends <= 2 && (Ends != 2 || Radius > .001); }
 };
 
 struct FLane

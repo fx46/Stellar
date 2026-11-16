@@ -1,6 +1,6 @@
 # Stellar (Unreal Engine 5.8)
 
-Current direction: **small programmable cargo robots on modular navigation foundations**, with moodboard-led visuals and measured fleet performance. [The first art pass and revised priorities](Docs/SMALL_ROBOT_DIRECTION.md) replace truck-like haulers and highway markings; the quarry remains a regression scene.
+Current direction: **small programmable cargo robots on modular navigation foundations**, with moodboard-led visuals and measured fleet performance. The [workshop/network slice](Docs/WORKSHOP_NETWORK.md) adds the detailed six-component robot, service workshop, 6 m panel chains, V-key planning overlay and tested shared-junction recovery. [The first art pass and revised priorities](Docs/SMALL_ROBOT_DIRECTION.md) replace truck-like haulers and highway markings; the quarry remains a regression scene.
 
 New sessions open in a **small assembly yard** with one cargo robot, two physical depots, a short panelled navigation deck, a service bench, finite starter stock and construction materials. **R** opens the robot's cargo program; choose item, source, batch/wait condition, destination, repeat and run state. **O** opens planning; **T** builds. See [the starter-yard implementation and validation](Docs/STARTER_YARD.md). The quarry remains available with `-legacyquarry`; saves restore their own scenario.
 
@@ -71,10 +71,11 @@ The [HUD readability pass](Docs/HUD_READABILITY_PASS.md) records the walking/pla
 | LMB | Build the ground up with the same brush (free); built ground is fill |
 | Wheel / Shift+wheel | Brush pace (normal max 1 bite/s, god mode uncapped) / brush size |
 | O | Planning view: WASD pan, Q/E or middle-drag turn, wheel zoom, cursor inspect, LMB select; O/Esc back |
-| B (build mode) | Toggle snapping: foundations 8 m, other structures 1 m, rotation 15 degrees; adjacent foundations share height |
+| V (planning) | Toggle foundation links and the selected robot's route/held-zone overlay: cyan route, amber held zones |
+| B (build mode) | Toggle snapping: navigation spans 6 m, foundation pads 8 m, other structures 1 m; structure rotation 15 degrees |
 | N | Rename the selected or hovered survey beacon; Enter saves, Escape cancels |
 | T | Build mode (walking or planning view): 1 pad, 2 depot, 3 beacon, 4 refinery, 5 navigation foundation; R or wheel rotate; LMB place, RMB/X remove (refused while it holds items). Building is paid from the pockets (Stone from digging, Iron Ingots from the refinery); dismantling refunds half |
-| 5 (build mode) | Road kit: LMB sets the start, LMB the end (the next segment chains on), RMB cancels. 6 m wide, 4-64 m long, ramps up to 12%; grades the terrain into a road bed |
+| 5 (build mode) | Navigation foundations: LMB start, then extend snapped 6 m spans; B toggles free spans (4–64 m), RMB cancels. 6 m wide, ramps up to 12%; shared endpoints connect automatically |
 | 6 (build mode) | Hauler: LMB the depot or machine to load at, then where to unload (11 Iron Ingot + 10 Stone); it drives the roads between them in its own lane, keeping a safe gap to the hauler ahead, waiting its turn at junctions and queueing on the road behind a busy stop. LMB on an existing hauler gives it a new loop (free, keeps its cargo). RMB / X on a hauler dismantles it |
 | E / Shift+E (walking, at a depot or refinery) | Hand delivery: unload pockets into a depot, or ore into a refinery's input / take a depot's stock, or a refinery's output |
 | L | Helmet lamp |

@@ -3,6 +3,7 @@
 #include "Game/StellarWorld.h"
 #include "Game/Factory.h"
 #include "Game/Construction.h"
+#include "Game/FoundationPanels.h"
 #include "Game/Ambience.h"
 #include "Components/AudioComponent.h"
 #include "Terrain/PlanetTerrainActor.h"
@@ -466,6 +467,7 @@ void AStructuresActor::Setup(AStellarWorld* InWorld, APlanetTerrainActor* InTerr
 {
 	Planet = InWorld;
 	Terrain = InTerrain;
+	RobotBody = LoadObject<UStaticMesh>(nullptr,TEXT("/Game/Visual/Meshes/SM_Robot_CargoBody.SM_Robot_CargoBody"));
 	Cube = LoadObject<UStaticMesh>(nullptr,TEXT("/Game/Visual/Meshes/SM_BevelBox.SM_BevelBox"));
  if (!Cube) Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
 	auto Lin = [](uint8 R, uint8 G, uint8 B) { return FLinearColor::FromSRGBColor(FColor(R, G, B)); };
@@ -518,12 +520,16 @@ void AStructuresActor::Describe(EStructureType Type, TArray<FBoxSpec>& Out) cons
 		}
 		break;
 	case EStructureType::Depot:
-		Add(ConcreteDark, FVector(0, 0, -0.2), FVector(6.4, 6.4, 1.0));
+		Add(ConcreteDark, FVector(0, 0, -0.42), FVector(6.4, 6.4, 1.44));
 		Add(Concrete, FVector(0, 0, 2.3), FVector(6, 6, 4.2));
 		Add(Steel, FVector(3.02, 0, 1.6), FVector(0.06, 3.2, 3.0)); // the loading door
 		Add(Accent, FVector(0, 0, 3.6), FVector(6.04, 6.04, 0.16));
 		Add(Steel,FVector(3.6,0,3.65),FVector(1.8,4.6,.16));
-		for(double Y:{-2.2,2.2})Add(Steel,FVector(4.2,Y,1.8),FVector(.12,.12,3.6));
+		for(double Y:{-2.2,2.2})
+		{
+			Add(Steel,FVector(4.2,Y,1.25),FVector(.12,.12,4.7));
+			Add(ConcreteDark,FVector(4.2,Y,-.8),FVector(.34,.34,.45));
+		}
 		Add(Steel,FVector(-1,-3.03,1.7),FVector(.9,.07,2.05));
 		for(int32 I=0;I<7;++I)Add(Steel,FVector(-1.7+I*.3,3.04,2.8),FVector(.08,.06,.65));
 		Add(Lamp, FVector(3.05, 0, 3.25), FVector(0.05, 1.4, 0.12));
@@ -1119,6 +1125,44 @@ FRoadCheck AStructuresActor::CheckRoad(const FVector3d& StartPoint, const FVecto
 		return C;
 	}
 	return Roads::Evaluate(R, GroundAt, Set);
+}
+
+FVector3d AStructuresActor::SnapFoundationStart(const FVector3d& Point) const
+{
+	FVector3d Joined;
+	if(Roads.NearestEnd(Point,4.,Joined))return Joined;
+	const auto Origin=Planet->IsStarterYard()?Planet->YardAt(0,0):Planet->SiteSurface;
+	auto P=FoundationPanels::Snap(Point,Origin,Planet->SiteForward);
+	FVector3d Hit;const auto Up=P.GetSafeNormal();
+	if(Terrain->GetTerrain().Trace(P+Up*12,-Up,30,Terrain->GetEdits(),Hit))P=Hit;
+	return P;
+}
+
+FRoadCheck AStructuresActor::CheckFoundationPanel(const FVector3d& Start,const FVector3d& Aim) const
+{
+	FVector3d End=FoundationPanels::End(Start,Aim,Planet->SiteForward);
+	if(!End.Equals(Start,1e-6))
+	{
+		FVector3d Joined,Hit;
+		if(Roads.NearestEnd(End,.15,Joined))End=Joined;
+		else if(Terrain->GetTerrain().Trace(End+End.GetSafeNormal()*12,-End.GetSafeNormal(),30,Terrain->GetEdits(),Hit))End=Hit;
+	}
+	auto C=CheckRoad(Start,End,false);
+	if(!C.bValid)return C;
+	for(const auto& R:Roads.All())
+	{
+		if((R.Start.Equals(Start,.05)&&R.End.Equals(End,.05)) || (R.End.Equals(Start,.05)&&R.Start.Equals(End,.05)))
+		{C.bValid=false;C.Reason=TEXT("this panel already exists");return C;}
+		// Legacy spans have nodes only at their ends: do not promise a mid-span connection.
+		for(const auto& P:{Start,End})
+		{
+			const auto D=R.End-R.Start;const double Along=(P-R.Start).Dot(D)/FMath::Max(1e-6,D.SizeSquared());
+			if(Along>.02&&Along<.98&&FVector3d::Dist(P,R.Start+D*Along)<.25)
+			{C.bValid=false;C.Reason=TEXT("connect at a foundation endpoint; this span has no socket here");return C;}
+		}
+	}
+	C.Reason=TEXT("6 m panel / ")+C.Reason;
+	return C;
 }
 
 uint32 AStructuresActor::PlaceRoad(const FRoadCheck& Check)
