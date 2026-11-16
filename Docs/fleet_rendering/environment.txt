@@ -1,0 +1,15 @@
+Client date: 2026-11-15 (America/Toronto)
+Engine: Unreal Engine 5.8, Win64 Development Editor executable in -game mode
+CPU: AMD Ryzen 7 9800X3D
+GPU: NVIDIA GeForce RTX 5080, driver 621.14
+RHI: D3D12, SM6; logs confirm dynamic ray tracing enabled
+Output: 1600 x 900, windowed, RenderOffscreen, forced resolution
+Quality groups: 3; sg.ResolutionQuality=0 (engine default)
+VSync: false; dynamic resolution: false; frame-rate limit: 0
+Project lighting: Lumen GI/reflections, hardware RT, virtual shadow maps
+Motion blur: disabled by project config
+Actual internal rendering resolution / screen percentage: not recorded
+Binary: unchanged from commit 1c0555d
+Order: render-off-1, render-on-1, render-on-2, render-off-2; 100 then 500 per run
+Sampling: 8 seconds per phase after at least 3 seconds warmup/terrain settle
+GPU monitor: 2-second whole-device samples, starting during first 100-robot run

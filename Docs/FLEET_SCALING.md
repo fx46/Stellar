@@ -6,7 +6,7 @@ The strongest measured gain is parked robot presentation: at 500 robots, the mea
 
 ## Scope and method
 
-UE 5.8, Win64 Development, Ryzen 7 9800X3D, RTX 5080 (driver 621.14). CPU tests ran without our builds running. Other machine load was not controlled; the GPU was 98–99% busy before our runs. No clean GPU/rendering performance result is published. Standard rendered gameplay gates below are functional checks only.
+UE 5.8, Win64 Development, Ryzen 7 9800X3D, RTX 5080 (driver 621.14). CPU tests ran without our builds running. Other machine load was not controlled; the GPU was 98–99% busy during this original CPU pass. The subsequent [idle-checked rendered A/B follow-up](FLEET_RENDERING.md) is now available. The gameplay gates below remain functional checks.
 
 Two separate fixtures avoid confusing simulation with presentation:
 
@@ -67,10 +67,10 @@ From the Unreal project directory:
 .\Scripts\verify_starter_yard.ps1 -RegressionGate
 ```
 
-The profiler defaults to CPU-only, checks test and completion markers, and runs 100 then 500 robots. The CPU scaling test is `Stellar.Benchmark.FleetScaling`. For rendering use `-Render`; the runner requires prelaunch GPU utilization ≤5% and saves the reading. Run matched off/on compositions on an idle GPU before drawing GPU conclusions. The renderer-capable fixture includes screenshots but has not supplied clean GPU results in this pass.
+The profiler defaults to CPU-only, checks test and completion markers, and runs 100 then 500 robots. The CPU scaling test is `Stellar.Benchmark.FleetScaling`. For rendering use `-Render`; the runner requires prelaunch GPU utilization ≤5% and saves the reading. Run matched off/on compositions on an idle GPU before drawing GPU conclusions. The [rendered follow-up](FLEET_RENDERING.md) now records repeated off/on comparisons and screenshots.
 
 ## Next against the moodboard
 
-1. Run clean rendered 100/500 comparisons, including draw calls, GPU time and memory; use that evidence to decide how to batch robot bodies/modules. Keep wheel/cargo/task readability.
+1. The [rendered 100/500 comparison](FLEET_RENDERING.md) is complete for the overhead fixture. Next capture CPU scene-update call stacks, actual draw counts and phase-specific memory, then batch robot body/module updates. Keep wheel/cargo/task readability.
 2. Exercise connected junctions under larger competing fleets, then budget route invalidations and reduce raw-ground pose work. The independent-cell throughput result does not establish junction throughput.
 3. Add snapped foundation cells and optional route/reservation overlays; retain panelled industrial surfaces. Refine robot sockets, paint/metal wear, workshop materials and terrain/LOD transitions using fixed walking/planning views against the moodboard. These visual goals remain open.

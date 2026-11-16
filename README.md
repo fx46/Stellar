@@ -4,7 +4,7 @@ Current direction: **small programmable cargo robots on modular navigation found
 
 New sessions open in a **small assembly yard** with one cargo robot, two physical depots, a short panelled navigation deck, a service bench, finite starter stock and construction materials. **R** opens the robot's cargo program; choose item, source, batch/wait condition, destination, repeat and run state. **O** opens planning; **T** builds. See [the starter-yard implementation and validation](Docs/STARTER_YARD.md). The quarry remains available with `-legacyquarry`; saves restore their own scenario.
 
-Initial [100/500-robot CPU profiling and compact traffic](Docs/FLEET_SCALING.md) are implemented: cached ground poses, smaller padded clearances, route-search optimization and saved-queue verification. Clean GPU measurements and larger connected-junction stress remain open.
+Initial [100/500-robot CPU profiling and compact traffic](Docs/FLEET_SCALING.md) are implemented: cached ground poses, smaller padded clearances, route-search optimization and saved-queue verification. The [rendered follow-up](Docs/FLEET_RENDERING.md) confirms a parked frame-time gain; CPU movement/component costs and larger connected-junction stress remain open.
 
 A robotic industrial civilization on a huge, fully deformable planet: hand-built foundations
 first, then interplanetary logistics and a stellar engine around a star or black hole.

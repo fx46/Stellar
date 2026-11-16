@@ -1,6 +1,6 @@
 # Backlog: audit against the moodboard
 
-Priority revised 2026-11-15: small programmable robots, modular navigation foundations, moodboard-led art and measured fleet performance now lead the next work. See [the revised direction and first art pass](SMALL_ROBOT_DIRECTION.md). The [starter-yard follow-up](STARTER_YARD.md) now supplies the small opening and saved cargo-program editor. The [initial 100/500-unit CPU/traffic pass](FLEET_SCALING.md) adds compact traffic envelopes and pose caching. Next: clean GPU/render profiling, larger connected-junction stress, render batching and foundation-route overlays. Free placement of giant rigs is deferred.
+Priority revised 2026-11-15: small programmable robots, modular navigation foundations, moodboard-led art and measured fleet performance now lead the next work. See [the revised direction and first art pass](SMALL_ROBOT_DIRECTION.md). The [starter-yard follow-up](STARTER_YARD.md) now supplies the small opening and saved cargo-program editor. The [initial 100/500-unit CPU/traffic pass](FLEET_SCALING.md) adds compact traffic envelopes and pose caching. The [rendered comparison](FLEET_RENDERING.md) confirms parked frame-time gains and continuing CPU movement costs. Next: CPU scene-update traces/draw counts, render batching, larger connected-junction stress and foundation-route overlays. Free placement of giant rigs is deferred.
 
 Updated 2026-11-14: [the excavation-frontier slice](FRONTIER_SLICE.md) supersedes the older headline and motion/cavern notes below. There is now an operating quarry drill with real terrain edits, local ore/spoil bins, road deliveries, a service gallery and stairs, detailed instanced machinery, and a lit cavern service bay. The hauler's tyres/hubs rotate; cargo heaps and compact status indicators reflect state. Primitive stand-ins elsewhere remain scale props.
 
@@ -127,7 +127,7 @@ no sound.
   and switches across several files.
 - [ ] **World subsystem instead of `AStellarWorld::Get`**, which finds the world actor with an actor
   iterator.
-- [ ] **Mass Entity or instancing for fleets**: initial 100/500 CPU fixtures now exist; 5,500 components at 500 robots still need clean renderer/GPU profiling before choosing batching.
+- [ ] **Mass Entity or instancing for fleets**: initial 100/500 CPU fixtures now exist; the [rendered 100/500 fixture](FLEET_RENDERING.md) now identifies continuing CPU movement costs; trace scene updates and draw counts before batching the 5,500 components at 500 robots.
 - [ ] **More Insights scopes.** Only six exist in the whole module.
 
 ## Performance (measure first)
