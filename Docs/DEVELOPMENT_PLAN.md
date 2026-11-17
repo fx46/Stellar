@@ -1,36 +1,36 @@
 IMPORTANT MOODBOARD TO FOLLOW:
 https://app.milanote.com/1Xngqm1geLoo8b?p=xxai85m7tti
 
-Implemented 2026-11-16: [workshop surface quality, nearby fleet measurements and network editing](WORKSHOP_FINISH.md). Clear legacy spans now split at branch sockets, ramp ends have height controls and connection previews, and nearby wheel submission has a measured CPU reduction. Next: raw-ground cost, larger connected production layouts and further terrain/contact art.
-
-> Copied from the Godot project (`fx46/StellarGodot`, `NewGodotProject/docs/DEVELOPMENT_PLAN.md`, commit a0d7cc1). It still describes the Godot code; the Unreal port follows its milestones.
-
 # Stellar development plan
 
-## Priority revision — small autonomous industry, 2026-11-15
+## Current priority (2026-11-16)
 
-User direction: prioritize exceptional moodboard-aligned visuals, measured performance, and **small programmable robots/drones** at the start. Players lay modular **navigation foundations**, not highways. Connected foundations provide an automatic, changing transport network, with the planning depth of a rail network and autonomous robots choosing routes through it. Giant machines are a later progression payoff.
+Small programmable robots on modular foundations come first. Giant machines come later.
 
-The [first playable starter-yard increment](STARTER_YARD.md) is implemented: a small default opening, one robot, finite stock, construction materials and a saved cargo-program editor. The [initial 100/500-unit CPU/traffic pass](FLEET_SCALING.md) now implements compact traffic envelopes, saved-queue checks, cached ground poses and heap route search. The [rendered follow-up](FLEET_RENDERING.md) now confirms the parked frame-time gain and CPU scene-update costs during movement. The [workshop/network slice](WORKSHOP_NETWORK.md) now delivers the first six-component robot body, snapped panel chains, optional route/held-zone overlays, four live programmed robots and an eight-robot contested-junction test. The [floor-area follow-up](FLOOR_AREAS.md) now adds paid rectangular decks, full-area footing, selected-program map labels and twenty-robot live/fixed-step checks. Broader batching and larger connected networks remain before deeper program complexity. The first [small-robot visual increment](SMALL_ROBOT_DIRECTION.md) replaces truck-like cargo visuals with a compact battery/cargo/sensor robot and replaces highway paint with panelled foundation decks. The current authored quarry remains a regression/art scene, not the intended final opening experience.
+1. **Small robots and their programs.** The player builds and programs small cargo robots. Programs
+   start as a bounded list (source, item, batch, destination, repeat). Branching, batteries and
+   interchangeable modules come after the basic loop is solid.
+2. **Modular foundations as the transport network.** The player lays 6 m foundation panels and
+   floor areas, not highways. Connected foundations form the network; robots choose routes through
+   it and share junctions safely. Throughput, junction conflicts and recovery from edits matter more
+   than new piece types.
+3. **Visuals that follow the moodboard.** Judge walking and overhead views against the board:
+   worn metal, grounded contact, readable robots, restrained light, terrain that holds up close.
+4. **Measured performance.** Every optimisation claim needs a matched measurement on a quiet
+   machine. Fleets of hundreds of robots must stay cheap to draw and to move.
+5. **Later.** Freely sited giant drills, heavy convoys, mobile factories and space logistics wait
+   until the small-robot loop works. The quarry stays as a regression and art scene.
 
-Next work, in order:
+What exists now: [STATUS.md](STATUS.md). What is open, in priority order: [BACKLOG.md](BACKLOG.md).
+Passing tests or a working small scene does not mean the moodboard or fleet optimisation is done.
 
-1. **Implemented:** a small assembly-yard opening with a starter robot, reachable shallow iron, finite stock and construction materials. The large quarry remains available as a separate scenario; saves restore either scene.
-2. **First cargo-program increment implemented:** item/source/target, batch size, available-load or wait-for-batch condition, repeat/one-delivery and run/pause. The editor shows the live task and preserves cargo. General control-flow graphs, resource batteries and interchangeable gameplay modules remain later work.
-3. **Initial CPU/traffic and body gates implemented:** 100/500-unit freight fixtures, compact envelopes, saved queues, pose caching, a CPU scene-update trace, frame/draw counters and phase-end process memory. The six-component body has a matched native-rendering comparison. Next: reduce raw-ground queries, wheel/component submission, budget route revisions and stress larger connected fleets; see [current measurements and limits](WORKSHOP_NETWORK.md).
-4. **First modular increment implemented:** 6 m panel chains, endpoint connectivity/junctions, grade validation, saved links, V-key selected route/held-zone overlays and contested-junction disconnect/reconnect checks. Keep panelled industrial surfaces. Rectangular 3–8-panel floor areas and 20-robot worksite checks are now implemented; see [floor areas](FLOOR_AREAS.md). Next: arbitrary cells/holes, automatic splitting of legacy spans, richer branch previews and larger connected fleets. The underlying lane graph still derives from straight links.
-5. The detailed body, workshop service kit and grounded depot support increment is implemented; continue extending the art kit against the board's assembly workshop/interchange references: visible sockets and replaceable modules, worn paint/metal, grounded contact, cable/service access and restrained light. Judge walking and overhead views separately. Broad terrain strata and LOD/shadow edges remain open visual gaps.
+## Historical plan
 
-Freely sited giant drills, heavy convoys, mobile factories and space logistics move behind this small-robot loop. Do not equate test counts or a four-robot scene with finished graphics or fleet optimization.
+The rest of this document is the plan as written for the Godot project and revised up to
+2026-11-09. It records the original milestones and reasoning. Where it describes Godot code
+(`Game.cs`, `Drone.cs`, `scripts/...`), the Unreal port has its own structure; see the README.
 
-## Current implementation and visual priority — 2026-11-14
-
-The Unreal implementation is now ahead of the historical Godot descriptions below. Milestone 1's physical deliveries and milestone 2's initial traffic model exist. The next deliverable from the moodboard review has been implemented as [one working excavation frontier](FRONTIER_SLICE.md): a real terrain cut, geology-derived freight, autonomous ore/spoil hauling, an industrial access kit, and fixed walking/planning comparisons.
-
-This brings a narrow portion of milestone 3 and the representative art kit from milestone 5 forward. Technical tests, the playable delivery gate and visual comparisons remain separate evidence. A passing test count is not an assertion that the entire moodboard has been achieved.
-
-The [quarry environment follow-up](QUARRY_ENVIRONMENT_PASS.md) develops this same site with editable benches/chips, ground contact, rock detail and spoil presentation. Continue judging silhouettes, access, activity and landscape depth together against the saved references. The first [player cut-plan increment](PLAYER_CUT_PLANS.md) is implemented (2026-11-15): preview, choose a feed endpoint on the installed rig, commit, run, extend and save/load. Authored terrain/road/bin/deposit setup is separated from live cut execution; committing a plan preserves terrain, freight and progress. The fixed-axis 8 m bore stays within 14 m feed reach. The previously proposed next increment, now deferred behind the small-robot priorities above, is general rig siting: persist its pose, validate ground/footprint/loading access and construction costs, and preserve existing deposits and terrain. This first increment does not implement movable or arbitrary rigs. Full socket assembly, deeper programmable fleets, mobile factories and space logistics remain later milestones.
-
+> Copied from the Godot project (`fx46/StellarGodot`, `NewGodotProject/docs/DEVELOPMENT_PLAN.md`, commit a0d7cc1).
 
 Date: 2026-10-31, revised 2026-11-01 against the "gam" Milanote moodboard, and on
 2026-11-09 to drop terrain fluids and terrain undo (see "Scope change, 2026-11-09").

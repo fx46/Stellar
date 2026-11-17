@@ -1,207 +1,214 @@
 # Stellar (Unreal Engine 5.8)
 
-Current direction: **small programmable cargo robots on modular navigation foundations**, with moodboard-led visuals and measured fleet performance. The [workshop/network slice](Docs/WORKSHOP_NETWORK.md) adds the detailed six-component robot, service workshop, 6 m panel chains, V-key planning overlay and tested shared-junction recovery. [The first art pass and revised priorities](Docs/SMALL_ROBOT_DIRECTION.md) replace truck-like haulers and highway markings; the quarry remains a regression scene.
+Stellar is a game about a robotic industrial civilization on a huge planet you can dig anywhere.
+You start in a small assembly yard with one cargo robot. You lay modular foundations, program
+small robots to move freight between depots and machines, and grow the network into a working
+factory. Later goals are giant machines, interplanetary logistics and a stellar engine around a
+star or black hole.
 
-The [floor-area follow-up](Docs/FLOOR_AREAS.md) adds **T / 7** rectangular service floors, automatic edge connections, walking support, clearer selected-program feedback and a tested 20-robot worksite.
+This branch is an Unreal Engine 5.8 / C++ restart of the Godot 4.7 project (`fx46/StellarGodot`,
+`NewGodotProject`, commit `a0d7cc1`). The Godot repository stays the reference for systems not
+rebuilt yet. Direction: [Docs/DEVELOPMENT_PLAN.md](Docs/DEVELOPMENT_PLAN.md) and the moodboard
+([Docs/MOODBOARD.md](Docs/MOODBOARD.md)).
 
-The [surface, close-fleet and editing pass](Docs/WORKSHOP_FINISH.md) adds micro-surface materials, dark rubber, measured nearby wheel batching, automatic splitting of clear spans, connection previews and height-adjustable ramps.
+## Current state
 
-New sessions open in a **small assembly yard** with one cargo robot, two physical depots, a short panelled navigation deck, a service bench, finite starter stock and construction materials. **R** opens the robot's cargo program; choose item, source, batch/wait condition, destination, repeat and run state. **O** opens planning; **T** builds. See [the starter-yard implementation and validation](Docs/STARTER_YARD.md). The quarry remains available with `-legacyquarry`; saves restore their own scenario.
+A new game opens in the assembly yard: one paused cargo robot, two depots, a short panelled
+foundation network and finite stock. You can program the robot, build 6 m foundation spans, floor
+areas, depots and refineries, and dig or fill terrain. The older quarry scenario (`-legacyquarry`)
+has a working excavation drill and a four-robot delivery chain. There are 61 automation tests and
+several automated game runs. See [Docs/STATUS.md](Docs/STATUS.md) for the full state and changelog,
+and [Docs/BACKLOG.md](Docs/BACKLOG.md) for open work.
 
-Initial [100/500-robot CPU profiling and compact traffic](Docs/FLEET_SCALING.md) are implemented: cached ground poses, smaller padded clearances, route-search optimization and saved-queue verification. The [rendered follow-up](Docs/FLEET_RENDERING.md) confirms a parked frame-time gain; CPU movement/component costs and larger connected-junction stress remain open.
+## Build and run
 
-A robotic industrial civilization on a huge, fully deformable planet: hand-built foundations
-first, then interplanetary logistics and a stellar engine around a star or black hole.
+Requirements: Unreal Engine 5.8 (Epic launcher) and Visual Studio 2022 with the "Game development
+with C++" workload. Git LFS is needed for `.uasset` and `.umap` files.
 
-This branch restarts the game in **Unreal Engine 5.8 / C++**, ported from the Godot 4.7 .NET
-project (`fx46/StellarGodot`, `NewGodotProject`, commit `a0d7cc1`). It follows that project's
-[development plan](Docs/DEVELOPMENT_PLAN.md) and its moodboard: **milestone 0, planetary scale,
-comes first**. The 1000 km home planet, the astronaut and the sculpting tool are ported, and
-milestone 0 is carried through: terrain forms and geology at several scales, atmosphere, an
-editable and saveable big planet with a measured traversal trial (0), an industrial test site
-with a planning view and structure placement (0b). A terrain-coupled fluid spike (0c) was
-carried out and later removed: terrain fluids and terrain undo were dropped from scope on
-2026-11-09 (see the plan's scope change and [Docs/FLUID_SPIKE.md](Docs/FLUID_SPIKE.md)). See
-[Docs/MILESTONE_0.md](Docs/MILESTONE_0.md) for the gates and their evidence. The ship factory,
-drones and production wait for the milestones that rebuild them
-(see [What is not ported yet](#what-is-not-ported-yet)).
-
-## Run
-
-- Unreal Engine **5.8** (installed from the Epic launcher) and Visual Studio 2022 with the
-  "Game development with C++" workload.
-- Right-click `Stellar.uproject` → *Generate Visual Studio project files*, or build directly:
+Build the editor target (or right-click `Stellar.uproject` and generate Visual Studio project files):
 
 ```powershell
-& "C:\Program Files\Epic Games\UE_5.8\Engine\Build\BatchFiles\Build.bat" StellarEditor Win64 Development -Project="$PWD\Stellar.uproject" -WaitMutex
+& "C:\Program Files\Epic Games\UE_5.8\Engine\Build\BatchFiles\Build.bat" StellarEditor Win64 Development -Project="$PWD\Stellar.uproject" -WaitMutex -NoHotReloadFromIDE
 ```
 
-- Open `Stellar.uproject` and press Play, or run the game directly:
+Use target `Stellar` instead of `StellarEditor` for the standalone game. The first build in a fresh
+checkout is a full build and takes a few minutes.
+
+Open `Stellar.uproject` and press Play, or run the game directly:
 
 ```powershell
 & "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe" "$PWD\Stellar.uproject" -game -windowed -ResX=1600 -ResY=900
 ```
 
-The map (`/Game/Maps/Planet`) is empty on purpose: `AStellarWorld` builds the planet, sky
-and light at runtime, and lays out the test site beside the start (`-notestsite` skips it).
-The few assets (five materials and the map) are generated by
-`Scripts/build_content.py`; rerun it after changing it:
+The map (`/Game/Maps/Planet`) is empty on purpose: `AStellarWorld` builds the planet, sky, light
+and the starting site at runtime.
+
+Useful options:
+
+| Option | Effect |
+|---|---|
+| `-legacyquarry` | Start in the quarry scenario instead of the assembly yard |
+| `-starteryard` | Force the assembly yard |
+| `-notestsite` | Bare planet, no site |
+| `-nofrontier` | Quarry scenario without the excavation drill |
+| `-noraytracing` | Software Lumen instead of hardware ray tracing |
+| `-nosound` | No audio (`stellar.Volume` in the console sets the level) |
+
+## Verify
+
+`Scripts/verify.ps1` builds, runs the tests and the automated game runs, and prints a table with
+each stage's result and duration. Every Unreal launch has a timeout and is killed if it hangs.
+Output goes to `Saved/Verify/<timestamp>`, with a `summary.md`.
+
+```powershell
+.\Scripts\verify.ps1                                   # build, tests, gate, starter (4-5 minutes)
+.\Scripts\verify.ps1 -Only gate                        # one game run, about 75 s
+.\Scripts\verify.ps1 -Only tests,frontier,floors       # pick stages
+.\Scripts\verify.ps1 -Only starter,floors,workshop -Compact   # also run UI stages at 960x540
+```
+
+| Stage | What it runs |
+|---|---|
+| `build` | `StellarEditor` and `Stellar`, Win64 Development |
+| `assets` | The `build_*.py` asset generators (`-AssetScripts` picks which) |
+| `tests` | All automation tests (`Automation RunTests Stellar`), headless |
+| `gate` | Milestone 1 delivery gate (`-gate`); `report.md` must say ALL PASS |
+| `starter` | Assembly yard and cargo-program editor (`-yard`) |
+| `frontier` | Quarry excavation gate (`-frontier`) and nine views |
+| `cutplans` | Drill cut-plan survey (`-frontier -frontierview=cutplan`) |
+| `floors` | Floor areas and the twenty-robot worksite (`-floorarea`) |
+| `workshop` | Workshop robots and the panel network (`-workshop`) |
+| `network` | Span splitting and ramp editing (`-networkedit`) |
+| `tour` | Screenshot tour from eye height to 30 km (`-shots`) |
+| `quick` | 45 s frame-time benchmark (`-quickbench`) |
+| `trial` | Planetary traversal trial (`-trial`) |
+
+A game run passes when it exits cleanly within its timeout, logs `Automation finished`, has no
+`TRIAL FAIL:` line or material compile failure, and wrote its report and screenshots. The script
+also lists other Unreal, build (`dotnet`, `cl`, `link`) and `javaw` processes, because they make
+timings unreliable.
+
+Benchmarks (all use the same module, `Scripts/StellarRun.psm1`):
+
+- `Scripts/quick_ab.ps1` compares two builds with alternating quick benchmarks; `quick_summary.py`
+  summarises them. Use this, not separate sessions, to compare frame times.
+- `Scripts/profile_fleet.ps1` runs the 100/500-robot CPU and presentation fixtures (`-Render` for GPU).
+- `Scripts/profile_close_fleet.ps1` runs the 20/50-robot walking-distance fixture.
+- `Scripts/compare_quarry.ps1` compares the quarry with and without its environment pass.
+- `Scripts/summarize_workshop.py` summarises `profile_fleet.ps1` body comparisons.
+
+The rendered timing scripts wait until the GPU is idle (three readings at or below 5%).
+
+## Assets
+
+The project's assets are generated from code with Unreal's Python commandlet. Rerun a script after
+changing it, from the project directory:
 
 ```powershell
 & "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "$PWD\Stellar.uproject" -run=pythonscript -script="$PWD\Scripts\build_content.py" -unattended -nosplash -nullrhi
 ```
 
-The ambient sounds (wind, machine drones, the refinery hum) are synthesised in code, with no
-recorded audio, by `Scripts/build_audio.py` into `/Game/Audio`. Rerun it the same way after
-changing it (`STELLAR_AUDIO_ONLY=SW_Wind,...` limits it to some of the sounds).
-`stellar.Volume` (console, default 1) scales them, and `-nosound` turns them off.
+| Script | Writes |
+|---|---|
+| `build_content.py` | Base materials (terrain, solid, ghost, brush cursor) and the empty map |
+| `build_audio.py` | Procedural sound loops in `/Game/Audio` (`STELLAR_AUDIO_ONLY=SW_Wind,...` limits it) |
+| `build_visual_assets.py` | Textures, Nanite rocks and machinery materials in `/Game/Visual` |
+| `build_frontier_assets.py` | Industrial kit meshes (`SM_Frontier_*`); needs `build_visual_assets.py` |
+| `build_quarry_assets.py` | Quarry rock textures, materials and fragments |
+| `build_robot_assets.py` | Cargo robot body and its materials (`Robot_*`) |
+| `build_workshop_surfaces.py` | Workshop micro-surface maps; run after `build_robot_assets.py` |
+| `convert_tables.py` | Regenerates `TransvoxelTables.*` from the Godot tables (not an asset) |
 
-```powershell
-& "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "$PWD\Stellar.uproject" -run=pythonscript -script="$PWD\Scripts\build_audio.py" -unattended -nosplash -nullrhi
-```
-
-The [HUD readability pass](Docs/HUD_READABILITY_PASS.md) records the walking/planning interface and compact-layout checks. The [quarry environment pass](Docs/QUARRY_ENVIRONMENT_PASS.md) records the terrain, contact, spoil and before/after comparisons.
+`.\Scripts\verify.ps1 -Only build,assets` runs the generators in that order.
 
 ## Controls
 
 | Input | Action |
 |---|---|
-| WASD / Shift | Walk / sprint; while flying, view-relative flight / boost |
+| WASD / Left Shift | Walk / sprint; while flying, view-relative flight / boost |
 | Mouse | Look |
 | Space | Jump; hold, or press again in the air, for the jetpack |
-| Space / Ctrl while flying | Thrust up / down; release everything to brake and hover |
+| Space / Left Ctrl or C while flying | Thrust up / down; release everything to brake and hover |
 | RMB | Sculpt: remove a broad shallow layer under the contour |
 | Ctrl+RMB (standing) | Grade a flat pad at the height where you started |
-| LMB | Build the ground up with the same brush (free); built ground is fill |
+| LMB | Fill: build the ground up with the same brush (free); built ground is fill |
 | Wheel / Shift+wheel | Brush pace (normal max 1 bite/s, god mode uncapped) / brush size |
-| O | Planning view: WASD pan, Q/E or middle-drag turn, wheel zoom, cursor inspect, LMB select; O/Esc back |
-| V (planning) | Toggle foundation links and the selected robot's route/held-zone overlay: cyan route, amber held zones |
-| B (build mode) | Toggle snapping: navigation spans 6 m, foundation pads 8 m, other structures 1 m; structure rotation 15 degrees |
-| N | Rename the selected or hovered survey beacon; Enter saves, Escape cancels |
-| T | Build mode (walking or planning view): 1 pad, 2 depot, 3 beacon, 4 refinery, 5 navigation foundation; R or wheel rotate structures or adjust span height; LMB place, RMB/X remove (refused while it holds items). Building is paid from the pockets (Stone from digging, Iron Ingots from the refinery); dismantling refunds half |
-| 5 (build mode) | Navigation foundations: LMB start, then extend snapped 6 m spans; B toggles free spans (4–64 m), RMB cancels. R/Shift+R or wheel adjusts end height by 0.25 m. Clear spans split at branch sockets; endpoints match height automatically. 6 m wide, ramps up to 12% |
-| 7 (build mode) | Floor area: click a corner, size an 18–48 m rectangle on the 6 m grid, then click to build; 9 Stone per panel. Matching edge centres connect. RMB/X cancels a draft or dismantles an empty area |
-| 6 (build mode) | Hauler: LMB the depot or machine to load at, then where to unload (11 Iron Ingot + 10 Stone); it drives the roads between them in its own lane, keeping a safe gap to the hauler ahead, waiting its turn at junctions and queueing on the road behind a busy stop. LMB on an existing hauler gives it a new loop (free, keeps its cargo). RMB / X on a hauler dismantles it |
-| E / Shift+E (walking, at a depot or refinery) | Hand delivery: unload pockets into a depot, or ore into a refinery's input / take a depot's stock, or a refinery's output |
+| O | Planning view: WASD pan, Q/E or middle-drag turn, wheel zoom, cursor inspect, LMB select; O or Esc back |
+| V (planning) | Toggle foundation links and the selected robot's route (cyan) and held zones (amber) |
+| T | Build mode, walking or in planning. LMB place, RMB or X remove (refused while it holds items). Paid from the pockets (Stone from digging, Iron Ingots from the refinery); dismantling refunds half |
+| 1 / 2 / 3 / 4 (build mode) | Foundation pad / depot / survey beacon / refinery. R or wheel rotates 15 degrees (Shift+R back; in planning, Shift+wheel) |
+| 5 (build mode) | Navigation foundations: LMB start, then LMB to extend 6 m panels (1.5 Stone per metre). Aim at a socket in a clear span to branch from it (the span splits). R / Shift+R or wheel raises / lowers the end by 0.25 m. Endpoints match height automatically. Ramps up to 12%. RMB cancels |
+| 6 (build mode) | Cargo robot (11 Iron Ingot + 10 Stone): LMB where it loads, then where it unloads. LMB an existing robot to give it a new loop (free, keeps its cargo). RMB or X on a robot dismantles it |
+| 7 (build mode) | Floor area: LMB a corner, size an 18–48 m rectangle on the 6 m grid, LMB to build; 9 Stone per panel. Matching edge centres connect. RMB or X cancels a draft or dismantles an empty area |
+| B (build mode) | Toggle snapping: 6 m panels or free spans (4–64 m); foundation pads on an 8 m grid, other structures 1 m |
+| R (outside build mode) | Robot cargo program: aim at or select a robot, or stand within 12 m. Up/Down picks a field, Left/Right changes it, Enter applies, Esc or RMB cancels |
+| E / Shift+E (at a depot or refinery) | Hand delivery: unload pockets into a depot or ore into a refinery / take a depot's stock or a refinery's output |
+| N | Rename the selected or hovered survey beacon; Enter saves, Esc cancels |
+| J (quarry) | Survey the drill: wheel sets the feed endpoint (up to 14 m), LMB commits, RMB / Esc / J cancels. The plan stays paused until K |
+| K (quarry) | Run / pause the drill on its committed plan |
 | L | Helmet lamp |
-| G | God mode: infinite suit energy, uncapped pace, 120 m reach |
-| F | Development free camera; speed follows altitude, wheel boosts. F again drops you to the ground below (fast travel) |
+| G | God mode: infinite suit energy, uncapped pace, 120 m reach, free building |
+| F | Development free camera; speed follows altitude, wheel boosts. F again drops you to the ground below |
 | Home | Back to the start site |
-| Ctrl+S / Ctrl+L | Save / load (`Saved/SaveGames/stellar_save.bin`, previous kept as `.bak`): player, pockets, edits, structures, factory buffers (older saves with water still load; the water is ignored) |
-| P | Performance: frame p50/p95/p99, terrain nodes/triangles/edits, selection/meshing, memory |
-| Ctrl+1 / Ctrl+2 | Wireframe / freeze LOD |
-| [ / ] (Shift: turn) | Lower / raise the light; with Shift, move it around the horizon |
-| H | Toggle the full field-control guide (starts collapsed; context controls stay in the footer) |
-| PgUp / PgDn | Page pockets and site-stock readouts when they span multiple pages |
-| J | Survey the installed drill: wheel sets its feed endpoint within 14 m reach; LMB commits; RMB/Esc cancels. The rig axis and 8 m bore stay fixed. A committed plan stays paused until K runs it |
-| R (outside build mode) | Robot cargo program: aim/select a bot or stand within 12 m; Up/Down chooses a field, Left/Right changes it, Enter applies, Esc/RMB cancels |
-| K | Pause / resume the excavation-frontier drill on its committed plan |
+| Ctrl+S / Ctrl+L | Save / load (`Saved/SaveGames/stellar_save.bin`, previous kept as `.bak`) |
+| P | Performance overlay: frame percentiles, terrain nodes and triangles, memory |
+| H | Toggle the full controls guide (the footer always shows the current context) |
+| PgUp / PgDn | Page pocket and site-stock readouts |
+| [ / ] (Shift: turn) | Lower / raise the sun; with Shift, move it around the horizon |
+| Ctrl+1 / Ctrl+2 | Wireframe / freeze terrain LOD |
 | Esc | Release the mouse (click to recapture) |
 
-## What is ported
+The bindings live in `Source/Stellar/Player/AstronautInput.cpp` (discrete keys), `BuildTool.cpp`
+and `FloorTool.cpp` (build mode), `AstronautViews.cpp` and `AstronautPawn.cpp` (movement), and
+`StellarHUD.cpp` (paging). All reads go through `PlayerKeys.h`.
 
-| Godot (C#) | Unreal (C++) | Notes |
-|---|---|---|
-| `Scale/ScaleTerrainField.cs` | `Terrain/PlanetField` | Same layers, noise and interval height bounds, in doubles. **New:** valleys through the ranges, mesas and spire fields as landmarks, rock outcrops and fine roughness (all with rigorous bounds), and a geology model (regolith, banded sandstone, basalt, iron sheets, copper pockets, quartz, authored deposits) with hardness, visible in cuts. |
-| `Scale/PlanetOctree.cs`, `ScaleTerrain.cs` | `Terrain/PlanetOctree`, `Terrain/PlanetTerrain` | LOD octree, split factor 2, surface and horizon culling, sparse corner grids. Leaf nodes are 8 m (0.25 m cells, the Godot "Balanced" voxel size). |
-| `Voxel/TransvoxelMesher.cs`, `TransvoxelTables.cs` | `Terrain/TransvoxelMesher`, `TransvoxelTables` | Regular + transition cells, tangential boundary deformation, bit-row cell skipping, shared edge vertices. Tables converted by `Scripts/convert_tables.py`. |
-| (not done in Godot) | `Terrain/TerrainEdits` | **New:** sparse, copy-on-write edit lattice over the procedural planet with a channel per brick (density offset, material), so the 1000 km planet is editable and saveable. |
-| `Voxel/EditOp.cs`, `Game/BeamDrill.cs` | `Terrain/TerrainEdits` (`FEditOp`), `Player/SculptBrush` | The C2 sculpt brush with its pace and size rules, plus flatten/ramp (grading), carve and fill; removed-volume accounting. |
-| (new) | `Game/TestSite`, `Game/Structures`, `Game/WorldSave`, `Game/StellarAutomation` | Milestone 0b: the test site, structures with stable IDs, sectioned saves, the screenshot tour and the traversal trial. |
-| `Game/ShipSim.cs`, `Recipes.cs` (crafters) | `Game/Factory` | Milestone 1: machines with local input/output buffers and declared ports, depots, links between docked ports, the refinery recipes. No shared pool: the planning view's site stock is view only. See [Docs/MILESTONE_1.md](Docs/MILESTONE_1.md). |
-| (new) | `Game/Roads` (`FLaneGraph`), `Game/Hauler` | Milestone 2: directed lanes, junction nodes and connectors derived from the roads; haulers follow at a safe gap, reserve junctions through to room beyond them, queue at stops, and report deadlocks. See [Docs/MILESTONE_2.md](Docs/MILESTONE_2.md). |
-| `Scale/ScaleStudy.cs` (site, stand-ins) | `Game/StellarWorld` | Same site choice and scale stand-ins (person, robot, drill crawler, brutalist megastructure). |
-| `Game/CharacterMotion.cs`, `Suit.cs` | `Player/CharacterMotion` | Density-field motion, jump/jetpack arbitration, powered flight, suit energy - now in doubles, with planet gravity (9.81 m/s²). |
-| `Game/PlayerController.cs`, `TerrainEditor.cs` (parts) | `Player/AstronautPawn` | Walking, flight, camera up smoothing with parallel-transported heading, the brush, saves. |
-| `Game/Items.cs` (catalogue, inventory) | `Game/Items` | Item numbering kept; fractional mining credit (1.5 items per m³). |
-| `UI/HudPanel.cs`, `PerfOverlay.cs` (parts) | `Game/StellarHUD` | Canvas HUD with status, brush, pockets, toasts, hints and performance. |
-| `verification/native` (parts) | `Tests/StellarTests.cpp`, `Tests/Milestone0Tests.cpp` | Automation tests, below. |
+## Automated runs
 
-### How the big planet works in Unreal
+The game runs scripted scenes when given an output folder (absolute path). They write screenshots
+and reports there, log `TRIAL PASS:` / `TRIAL FAIL:` lines, and quit. `verify.ps1` wraps them.
+
+| Flag | Scene |
+|---|---|
+| `-gate=<dir>` | Milestone 1: mine, haul, smelt, remove and rebuild a road, save and load; `report.md` |
+| `-yard=<dir>` | Assembly yard: walking, cargo program, planning, delivery and saves |
+| `-frontier=<dir>` | Quarry: drilling, hauling, smelting, freight accounting, saves; `gate_report.md`. `-frontierview=` picks one view (`daylight`, `deck`, `cavern`, `planning`, `overview`, `landscape`, `compare`, `stockpile`, `contact`, `cutplan`, `bots`, `interface`, `layoutcheck`) |
+| `-workshop=<dir>` | Four programmed robots on the workshop panel network |
+| `-floorarea=<dir>` | Floor areas and twenty programmed robots |
+| `-networkedit=<dir>` | Span branching, ramps and a delivery through the new junction |
+| `-fleetbench=<dir>` | Robot presentation fixture (`-fleetcount=`, `-closefleet`, `-nofleetposecache`) |
+| `-shots=<dir>` | Screenshot tour; `-only=views,machines,site` runs part of it |
+| `-trial=<dir>` | Traversal trial across the planet: streaming, edit latency, memory, saves; `report.md` |
+| `-quickbench=<dir>` | 45 s benchmark: site at rest, travel, far stop; `frames.csv`, `report.md` |
+
+## Source layout
+
+- `Source/Stellar/Terrain`: planet field and geology, octree, Transvoxel mesher, sparse edits, terrain sections, rock scatter.
+- `Source/Stellar/Player`: astronaut pawn, motion, views, sculpt, build, floor, drill-survey and robot-program tools, saves.
+- `Source/Stellar/Game`: world setup, scenarios, structures, factory, roads and lane graph, robots and their visuals, HUD, audio, automated runs.
+- `Source/Stellar/Tests`: automation tests (`Stellar.*`).
+- `Scripts`: verification, benchmarks and asset generators.
+- `Docs`: plan, status, backlog and one document per increment, with evidence folders.
+
+### How the big planet works
 
 - **Coordinates.** Terrain and gameplay math run in the planet frame: doubles, metres, centre at
   the origin. `APlanetTerrainActor` sits at the planet's centre, rotated so the start site is at
   the top of the world with its ground at the world origin. Unreal's large world coordinates keep
-  transforms in doubles and render camera-relative, which answers the plan's open
-  "double precision versus rebasing" question without an engine rebuild. Each node's mesh is
-  node-local (floats, centimetres), its density evaluated with the node origin in doubles.
+  transforms in doubles and render camera-relative. Each node's mesh is node-local (floats,
+  centimetres), its density evaluated with the node origin in doubles.
 - **Streaming.** A thread-pool job selects the octree cut for the camera and meshes only nodes
-  that are new, whose coarser neighbours changed or that an edit reached; the game thread swaps
-  the whole cut in one frame. Render resources are bounded by the cut; components are pooled.
-- **Edits.** `FTerrainEdits` stores density offsets in 16³ bricks only where someone has dug.
-  The density anywhere is procedural + trilinear offsets, so the first edit of a brick changes
-  nothing anyone reads and every LOD sees the same terrain. Edits are immutable snapshots
-  (meshing threads never see a half-applied bite) computed off the game thread, one at a time.
-- **Collision.** The astronaut moves against the density field itself, as in Godot: no
-  collision meshes are cooked for the thousand terrain components, nothing can fall through
-  terrain that is still streaming, and fresh cuts are walkable immediately.
-- **Sky.** A `SkyAtmosphere` whose planet is concentric with the terrain gives aerial
-  perspective over tens of kilometres; the warm directional light is the accretion disk's.
-
-## Tests
-
-```powershell
-& "C:\Program Files\Epic Games\UE_5.8\Engine\Binaries\Win64\UnrealEditor-Cmd.exe" "$PWD\Stellar.uproject" -ExecCmds="Automation RunTests Stellar; Quit" -unattended -nosplash -nullrhi
-```
-
-- `Stellar.Terrain.OctreeNeighbours`: at 60 and 1000 km, four camera heights, face neighbours are
-  never two levels apart and no node is inside another.
-- `Stellar.Terrain.HeightBounds`: sampled heights stay inside their interval bounds, reaches 1 m–50 km.
-- `Stellar.Terrain.SparseEqualsDense`: sparse corner meshing equals dense meshing bit for bit, random transition faces.
-- `Stellar.Terrain.ClosedMeshAndWinding`: a sphere meshes closed and manifold, every triangle facing out.
-- `Stellar.Terrain.Edits`: brush offsets on the lattice, removed volume, build undoing dig, snapshot isolation, save round trip.
-- `Stellar.Player.StandAndWalk`: landing settles a capsule radius up, standing still does not creep, walking keeps contact.
-- `Stellar.Game.MiningCredit`: fractional credit and pocket capacity.
-- `Stellar.Terrain.EditKinds`: graded pads are level, ramps drop at their slope, carved caverns are open under a roof, fill is recorded in the material channel, grading stores only near-surface bricks, old (version 1) bricks load.
-- `Stellar.Terrain.PrecisionAt1000km`: node origin + float offset gives the same density as doubles, within 0.3 mm.
-- `Stellar.Game.Structures`: IDs, overlap, footprint lookup, save round trip.
-- `Stellar.Game.TestSite`: on the real start site, the yard is level, the ramp and pit at depth, the cavern open under rock, deposits iron in sandstone and copper in basalt.
-
-Two automated runs on a `-game` build back the milestone 0 gates (absolute folder paths):
-
-- `-shots=<folder>`: the visual gate's compositions, from eye height out to 30 km, a landmark,
-  the test site from the planning view, the ramp, both deposits, the cavern by lamplight, and
-  the moodboard's machine compositions (golden hour, the
-  crawler, the walking factory, the megastructure in haze). `-only=views,machines,site` runs
-  part of it.
-- `-trial=<folder>`: the technical gate. It fast-travels out to the far side of the planet,
-  digs at every stop, and records streaming and edit latency, resident nodes, memory and frame
-  percentiles. It checks footing, precision, revisits and save/clear/load, then writes
-  `report.md`.
-- `-gate=<folder>`: milestone 1's gate in about 40 s: mines iron with the sculpt tool, hands it to
-  the pit-head depot, and follows it by hauler, refinery and a second hauler to a far depot; removes
-  and rebuilds the pit-head road (the refinery starves, then resumes); saves, runs on and loads
-  mid-trip; counts iron on every frame. Writes `report.md` and screenshots
-  ([Docs/MILESTONE_1.md](Docs/MILESTONE_1.md)).
-
-## What is not ported yet
-
-Deliberately left for the milestones that rebuild them (development plan): the orbital factory
-ship and its interior, machines, recipes, autocrafting and power (milestone 1 gives machines
-local buffers and stable IDs, so `ShipSim`/`Crafting` are redesigned there rather than copied),
-drones, hulls and the blueprint VM, the inventory/research/missions/codex/navigation screens,
-nugget piles, the moving asteroid ring and detached fragments, the black-hole sky shader and
-sounds. The Godot repository stays the reference for all of them. What milestone 0 still leaves
-open is listed at the end of [Docs/MILESTONE_0.md](Docs/MILESTONE_0.md).
+  that are new, whose coarser neighbours changed or that an edit reached. Sections upload in
+  batches while the old cut stays visible, then the whole cut swaps.
+- **Edits.** `FTerrainEdits` stores density offsets in 16³ bricks only where someone has dug. The
+  density anywhere is procedural plus trilinear offsets, so every LOD sees the same terrain. Edits
+  are immutable snapshots computed off the game thread, one at a time.
+- **Collision.** The astronaut moves against the density field itself: no collision meshes are
+  cooked for terrain, nothing falls through terrain that is still streaming, and fresh cuts are
+  walkable immediately. Robots use the same field, or a foundation's known deck height.
+- **Sky.** A `SkyAtmosphere` concentric with the terrain gives aerial perspective over tens of
+  kilometres; the warm directional light is the accretion disk's.
 
 ## Credits
 
 Transvoxel algorithm and lookup tables © 2009 Eric Lengyel ([transvoxel.org](https://transvoxel.org/)),
 used with attribution as permitted.
-
-## Review improvements (November 2026)
-
-- Saves finish any pending terrain edit and mining payout before taking a snapshot. File replacement and backup creation are checked; a damaged or missing primary automatically falls back to `.bak`. Terrain, player, inventory and structure sections are bounded and validated before the running world changes. Version 1 saves and the original structure format remain readable.
-- Terrain mesh sections upload in batches (2 ms / 32 nodes per frame, at least one node), while the old cut stays visible. Section visibility switches the completed cut, and retired resources are cleared over later frames. This temporarily holds two cuts and does not impose a hard limit on an individual node upload or the final visibility swap.
-- The brush contour reuses arrays and mesh topology, projects only after meaningful aim/terrain changes, and updates the progress ring separately.
-- Foundations, depots and survey beacons participate in the astronaut's density-based collision and in construction ray queries. Snapping can align new pads with adjacent pads; grade uneven ground first. A depot can stand on a foundation.
-- Survey beacons have saved names and HUD waypoint labels with surface distance. Select one in planning view and press N to rename it. Ctrl+RMB grading shows the target height, signed cut/fill offset and slope.
-- `-trial` now records wall-clock frames continuously through travel, digging, meshing, saving and loading, with p50/p95/p99/max and `frames.csv`. These figures include work excluded from the original settled-scene report and should not be compared as equivalent benchmarks.
-
-New regression coverage: `Stellar.Review.ConstructionCollision` and `Stellar.Review.SaveTransaction` (pending edit save, malformed sections, unchanged world after failed load, backup recovery, and failed replacement reporting).
-
-Implementation details and measured limits: [review improvements](Docs/REVIEW_IMPROVEMENTS.md). Add `-triallaps=8` for the extended memory warm-up check (default remains five laps).
-
-## Visual and performance pass (November 8, 2026)
-
-Native Nanite rock instances, textured terrain, beveled machinery, soft dust, asynchronous gameplay save/load, selective shadows, and event-driven sky capture. Measurements, lighting limits and reproduction commands: [visual and performance pass](Docs/VISUAL_PERFORMANCE_PASS.md).
