@@ -106,4 +106,22 @@ bool FProgramPersistence::RunTest(const FString&)
 	IFileManager::Get().Delete(*Path);IFileManager::Get().Delete(*(Path+TEXT(".bak")));
 	return true;
 }
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FProgramKnownItems, "Stellar.Robots.KnownItems", RobotProgramFlags)
+bool FProgramKnownItems::RunTest(const FString&)
+{
+	// Programs and saves accept exactly the items that have names, so a new item needs no second list.
+	int32 Known = 0;
+	for (int32 V = 0; V < 255; ++V)
+	{
+		FCargoProgram P;
+		P.Item = uint8(V);
+		TestEqual(FString::Printf(TEXT("item %d valid in a program iff known"), V), P.IsValid(), Items::IsKnown(uint8(V)));
+		Known += Items::IsKnown(uint8(V)) ? 1 : 0;
+	}
+	TestEqual(TEXT("21 items are known"), Known, 21);
+	FCargoProgram Any;
+	TestTrue(TEXT("any item is valid"), Any.IsValid());
+	return true;
+}
+
 #endif

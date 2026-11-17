@@ -76,7 +76,7 @@ bool FHaulerSet::Remove(uint32 Id)
 
 bool FCargoProgram::IsValid() const
 {
-	const bool Known = Item == AnyItem || Item <= 8 || (Item >= 10 && Item <= 16) || Item == 30 || Item == 31 || (Item >= 40 && Item <= 42);
+	const bool Known = Item == AnyItem || Items::IsKnown(Item);
 	return Known && Batch >= 1 && Batch <= FHaulerSet::Capacity;
 }
 

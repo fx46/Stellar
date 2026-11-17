@@ -41,6 +41,9 @@ namespace Items
 {
 	STELLAR_API const TCHAR* NameOf(EItemType Item);
 
+	/** Whether a raw value names an item (saves and programs validate against it). */
+	STELLAR_API bool IsKnown(uint8 Value);
+
 	/** The item a bite of this rock breaks loose as. */
 	STELLAR_API EItemType ForMaterial(EGeoMaterial Material);
 

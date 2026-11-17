@@ -30,6 +30,12 @@ const TCHAR* Items::NameOf(EItemType Item)
 	}
 }
 
+bool Items::IsKnown(uint8 Value)
+{
+	// NameOf lists every item; anything else is "?".
+	return FCString::Strcmp(NameOf(EItemType(Value)), TEXT("?")) != 0;
+}
+
 EItemType Items::ForMaterial(EGeoMaterial Material)
 {
 	switch (Material)
@@ -96,7 +102,7 @@ void FInventory::Serialize(FArchive& Ar)
 			uint8 Type = 0;
 			int32 Amount = 0;
 			Ar << Type << Amount;
-			if (Ar.IsError() || !(Type <= 8 || (Type >= 10 && Type <= 16) || (Type >= 30 && Type <= 31) || (Type >= 40 && Type <= 42)) ||
+			if (Ar.IsError() || !Items::IsKnown(Type) ||
 				Amount <= 0 || Items.Contains(EItemType(Type)) || int64(Total()) + Amount > MAX_int32)
 			{
 				Ar.SetError();
