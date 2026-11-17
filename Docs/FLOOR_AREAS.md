@@ -45,7 +45,7 @@ The rendered gates at **1600 × 900** and **960 × 540** exercise the real previ
 The outer save header stays at **4**; the road payload becomes **2**, adding saved rectangles and regenerating their navigation links on load. Version-one road payloads still load without inventing floors or changing saved robot positions/cargo. Older executables do not understand version-two road payloads. The standard asynchronous player save waits for queued grading before snapshotting. Gates use dedicated scratch files under `Saved/FloorAreas`; no player save is changed.
 
 ```powershell
-.\Scripts\verify_floors.ps1 -RegressionGate
+.\Scripts\verify.ps1 -Only build,tests,floors,workshop,starter,frontier,gate -Compact
 ```
 
 Next: improve material/terrain fidelity against the same walking views, measure a nearby moving fleet, then extend the construction kit with clearer branch/split editing. Keep the small programmable robot loop and actual physical stock as the guide.

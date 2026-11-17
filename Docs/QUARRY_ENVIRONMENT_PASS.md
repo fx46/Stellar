@@ -46,7 +46,7 @@ The comparison uses the same executable, 1600×900 forced resolution, fixed came
 ## Reproduce and remaining work
 
 ~~~powershell
-.\Scripts\verify_frontier.ps1 -RebuildAssets
+.\Scripts\verify.ps1 -Only build,assets,tests,frontier,gate,quick -AssetScripts build_frontier_assets.py,build_quarry_assets.py
 .\Scripts\compare_quarry.ps1 -Out Saved\QuarryComparison -Pairs 3 -IncludeGates
 ~~~
 

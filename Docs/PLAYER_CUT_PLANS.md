@@ -27,10 +27,10 @@ Save version **3** stores the endpoint in a separately versioned **XPLN** sectio
 Reproduce:
 
 ```powershell
-.\Scripts\verify_cut_plans.ps1 -RegressionGate
+.\Scripts\verify.ps1 -Only build,tests,cutplans,frontier,gate -Compact
 ```
 
-The script builds both targets, runs the complete test suite, captures both survey resolutions, then runs the established excavation and industrial gates. It checks completion/failure log markers because Unreal can exit zero on incomplete/failed automation.
+This builds both targets, runs the complete test suite, captures both survey resolutions, then runs the established excavation and industrial gates. It checks completion/failure log markers because Unreal can exit zero on incomplete/failed automation.
 
 ## Deferred rig-placement increment
 

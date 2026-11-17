@@ -61,12 +61,11 @@ The new editing gate passes **16 checks at each UI size**, including real tool p
 # Rebuild materials after the base visual/body asset scripts.
 $engine = 'C:\Program Files\Epic Games\UE_5.8\Engine'
 & "$engine\Binaries\Win64\UnrealEditor-Cmd.exe" "$PWD\Stellar.uproject" -run=pythonscript -script="$PWD\Scripts\build_workshop_surfaces.py" -unattended -nullrhi
-.\Scripts\verify_workshop_finish.ps1 -RegressionGate -Out Saved/WorkshopFinish/final
+.\Scripts\verify.ps1 -Only build,tests,network,floors,workshop,starter,frontier,gate -Compact -Out Saved/WorkshopFinish/final
 .\Scripts\profile_close_fleet.ps1 -Label wheels-old-1 -LegacyWheelUpdates
 .\Scripts\profile_close_fleet.ps1 -Label wheels-new-1
 .\Scripts\profile_close_fleet.ps1 -Label wheels-new-2
 .\Scripts\profile_close_fleet.ps1 -Label wheels-old-2 -LegacyWheelUpdates
-python .\Scripts\summarize_workshop_finish.py
 ```
 
-Re-running the timing matrix now uses the current materials; restore the recorded original material set to reproduce the earlier art state. The benchmark's old/new switch isolates wheel submission behavior within each chosen material set. Next: reduce raw-ground query cost, stress larger connected production layouts, and continue terrain/contact and localized wear against these fixed views.
+The evidence in `workshop_finish/` was packaged by a one-off `summarize_workshop_finish.py`, removed with the old verify scripts; it is in git history at commit b7a79e8. Re-running the timing matrix now uses the current materials; restore the recorded original material set to reproduce the earlier art state. The benchmark's old/new switch isolates wheel submission behavior within each chosen material set. Next: reduce raw-ground query cost, stress larger connected production layouts, and continue terrain/contact and localized wear against these fixed views.

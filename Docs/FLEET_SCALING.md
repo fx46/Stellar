@@ -66,7 +66,7 @@ From the Unreal project directory:
 ```powershell
 .\Scripts\profile_fleet.ps1 -Label cache-off -DisablePoseCache
 .\Scripts\profile_fleet.ps1 -SkipBuild -Label cache-on
-.\Scripts\verify_starter_yard.ps1 -RegressionGate
+.\Scripts\verify.ps1 -Only starter,frontier,gate -Compact
 ```
 
 The profiler defaults to CPU-only, checks test and completion markers, and runs 100 then 500 robots. The CPU scaling test is `Stellar.Benchmark.FleetScaling`. For rendering use `-Render`; the runner requires prelaunch GPU utilization ≤5% and saves the reading. Run matched off/on compositions on an idle GPU before drawing GPU conclusions. The [rendered follow-up](FLEET_RENDERING.md) now records repeated off/on comparisons and screenshots.

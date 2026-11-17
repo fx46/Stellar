@@ -69,12 +69,12 @@ Occupied loading bays refuse a new hauler and retain the construction materials.
 From the project directory:
 
 ~~~powershell
-.\Scripts\verify_frontier.ps1
+.\Scripts\verify.ps1 -Only build,tests,frontier,gate,quick
 # To regenerate the project-owned industrial assets too:
-.\Scripts\verify_frontier.ps1 -RebuildAssets
+.\Scripts\verify.ps1 -Only build,assets,tests,frontier,gate,quick -AssetScripts build_frontier_assets.py,build_quarry_assets.py
 ~~~
 
-The script builds, runs the complete test suite, captures the frontier, runs the original industrial gate and records the quick benchmark. -Traversal additionally runs the established planetary traversal trial. It opens no interactive editor window. Output goes to a timestamped Saved/FrontierPass directory.
+This builds, runs the complete test suite, captures the frontier, runs the original industrial gate and records the quick benchmark. Add the `trial` stage for the planetary traversal trial. Output goes to a timestamped `Saved/Verify` directory. (The original 2026-11-14 runs used `verify_frontier.ps1`, since replaced by `verify.ps1`.)
 
 The scene can also be checked directly with UnrealEditor.exe Stellar.uproject -game -windowed -ForceRes -ResX=1600 -ResY=900 -frontier=<output-folder>. -frontierview=daylight, deck, cavern, planning, overview or landscape takes one comparison only. -nofrontier keeps the historical surface scenario available for comparison.
 

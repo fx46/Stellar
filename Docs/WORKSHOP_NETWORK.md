@@ -90,7 +90,7 @@ Raw-ground movement remains **34.14 → 17.43 ms** at 500 in this fixture; densi
 Both Win64 Development targets build. **57 automated tests pass**. [Recorded live checks](workshop_network/checks.md): 40 at each workshop UI size, 27 at each starter-yard UI size, 25 frontier and 22 industrial. Each body benchmark also passes its 10 live pose/restore/count checks and real-freight CPU test. Player saves are untouched; fixtures use scratch paths under `Saved/WorkshopSlice` and `Saved/FleetScaling`.
 
 ```powershell
-.\Scripts\verify_workshop.ps1 -RegressionGate
+.\Scripts\verify.ps1 -Only build,tests,workshop,starter,frontier,gate -Compact
 .\Scripts\profile_fleet.ps1 -SkipBuild -Render -Label body-old-1 -LegacyRobotBody
 .\Scripts\profile_fleet.ps1 -SkipBuild -Render -Label body-new-1
 .\Scripts\profile_fleet.ps1 -SkipBuild -Render -Label body-new-2

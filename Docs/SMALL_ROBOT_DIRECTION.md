@@ -29,4 +29,4 @@ Graphics are still an evolving art kit. The workshop follow-up adds socket/latch
 
 Editor and Game Win64 Development builds pass; 49/49 existing automated tests pass. A previously hidden unity-build test-helper name collision was fixed. The dedicated visual tour checks per-robot component and per-segment instance bounds, and captures three forced 1600×900 views. [Recorded live checks](small_robots/checks.md) also cover the ordinary excavation and industrial delivery runs.
 
-Use the existing frontier runner with `-frontierview=bots` for the inspection tour, or `Scripts/verify_frontier.ps1 -SkipBuild` for the established functional suite. Scratch output for this pass is `Saved/SmallBots`. Visual inspection timings taken while tests/builds run are not a clean performance benchmark.
+Use the existing frontier runner with `-frontierview=bots` for the inspection tour, or `Scripts/verify.ps1 -Only tests,frontier,gate` for the established functional suite. Scratch output for this pass is `Saved/SmallBots`. Visual inspection timings taken while tests/builds run are not a clean performance benchmark.

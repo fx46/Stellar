@@ -28,4 +28,4 @@ The fixtures restore the original structure model before the game resumes. The c
 
 The before-fix process returned exit code zero despite its failed live check. Both verification scripts now inspect failure/completion markers; the frontier runner also requires a passing gate report, and the comparison runner requires its expected screenshots. The actual verification wrapper was additionally exercised with a mocked zero-exit process and captured failed, passing and truncated logs: failed/incomplete runs were rejected and the passing run was accepted.
 
-Reproduce the focused scene after building with `-frontier=Saved/LayoutCheck -frontierview=layoutcheck`. Inspect `TRIAL PASS`/`TRIAL FAIL` in the output log. The full `Scripts/verify_frontier.ps1` run includes these checks and validates the reports.
+Reproduce the focused scene after building with `-frontier=Saved/LayoutCheck -frontierview=layoutcheck`. Inspect `TRIAL PASS`/`TRIAL FAIL` in the output log. The `frontier` stage of `Scripts/verify.ps1` includes these checks and validates the reports.

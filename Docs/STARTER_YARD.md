@@ -44,10 +44,10 @@ Editor and Game Win64 Development builds pass; this is not a cooked/package clai
 Reproduce from the project directory:
 
 ```powershell
-.\Scripts\verify_starter_yard.ps1 -RegressionGate
+.\Scripts\verify.ps1 -Only build,tests,starter,frontier,gate -Compact
 ```
 
-The verifier builds both targets, runs all tests, captures 1600×900 and 960×540 yard views, then runs the legacy excavation/industrial gates. It checks failure and completion markers, not just process exit status. `-yard=<folder>` exercises the normal startup choice; it does not force the starter scenario.
+This builds both targets, runs all tests, captures 1600×900 and 960×540 yard views, then runs the legacy excavation/industrial gates. It checks failure and completion markers, not just process exit status. `-yard=<folder>` exercises the normal startup choice; it does not force the starter scenario.
 
 ## Next against the guide
 
